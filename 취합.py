@@ -25,6 +25,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 합계말 = {"합계", "총합계", "총계", "소계", "계"}
 종류들 = ("글자", "숫자", "날짜")
 제목줄_찾을_범위 = 20
+제목줄없음 = "규칙의 열 이름이 절반 넘게 맞는 제목 줄이 없습니다. 다른 소재의 파일인지 확인해 주세요"
 
 
 class 안내오류(Exception):
@@ -58,6 +59,18 @@ class 행:
     수식문제: dict = field(default_factory=dict) # 열 이름 → 이유
     값: dict = field(default_factory=dict)       # 형식을 맞춘 값
     문제: list = field(default_factory=list)     # (종류, 이유)
+    시트: str = ""
+    시트문제: list = field(default_factory=list) # 시트가 여럿일 때 이 행이 든 시트 전체의 문제
+
+
+@dataclass
+class 시트결과:
+    이름: str
+    행들: list = field(default_factory=list)
+    뺀행: list = field(default_factory=list)
+    건너뜀: str = ""                             # 합치지 못한 이유
+    문제: list = field(default_factory=list)     # 시트 전체의 문제
+    알림: list = field(default_factory=list)
 
 
 @dataclass
@@ -65,9 +78,11 @@ class 파일결과:
     이름: str
     행들: list = field(default_factory=list)
     읽은행: int = 0
-    뺀행: list = field(default_factory=list)
+    뺀행: list = field(default_factory=list)     # (시트, 번호)
     건너뜀: str = ""                             # 읽지 못한 이유
     문제: list = field(default_factory=list)     # 파일 전체의 문제
+    시트문제: list = field(default_factory=list) # 일부 시트의 문제. 다른 시트의 행은 통과시킨다
+    여러시트: bool = False                       # 자료가 있는 시트가 둘 이상
     알림: list = field(default_factory=list)     # 취합에는 지장 없는 내용
     제출처: str = ""
     비교못함: bool = False
@@ -87,6 +102,10 @@ def 빈값(v) -> bool:
 def 조사(말: str, 받침있음: str, 받침없음: str) -> str:
     끝 = ord(말[-1]) if 말 else 0
     return 말 + (받침있음 if 0xAC00 <= 끝 <= 0xD7A3 and (끝 - 0xAC00) % 28 else 받침없음)
+
+
+def 위치(줄, 여러시트: bool) -> str:
+    return f"'{줄.시트}' 시트 {줄.번호}행" if 여러시트 else f"{줄.번호}행"
 
 
 def 쉼표나누기(v) -> list:
@@ -205,27 +224,76 @@ def 파일읽기(경로: Path, 규: 규칙) -> 파일결과:
         return 결과
     try:
         값책, 식책 = load_workbook(경로, data_only=True), load_workbook(경로)
-        값시트, 식시트 = 값책.worksheets[0], 식책.worksheets[0]
+        쌍들 = [(값책[ws.title], ws) for ws in 식책.worksheets
+              if any(not 빈값(v) for 줄 in ws.iter_rows(values_only=True) for v in 줄)]
     except Exception:
         결과.건너뜀 = "파일이 깨졌거나 암호가 걸려 있어 열 수 없습니다"
         return 결과
 
+    합칠것, 못합침, 딴시트 = [], [], []
+    for 값시트, 식시트 in 쌍들:
+        시트 = 시트읽기(값시트, 식시트, 규)
+        if 시트 is None:
+            딴시트.append(식시트.title)
+        else:
+            (못합침 if 시트.건너뜀 else 합칠것).append(시트)
+            if 식시트.sheet_state != "visible" and not 시트.건너뜀:
+                결과.알림.append(f"숨긴 시트도 읽었습니다: {시트.이름}")
+    if not 합칠것:
+        if len(쌍들) == 1 and 못합침:
+            결과.건너뜀 = 못합침[0].건너뜀
+        else:
+            결과.건너뜀 = " / ".join(f"'{t.이름}' 시트: {t.건너뜀}" for t in 못합침) or 제목줄없음
+        return 결과
+
+    자료 = [t for t in 합칠것 if t.행들]
+    결과.여러시트 = len(자료) > 1
+    if not 자료:
+        결과.문제 = list(dict.fromkeys(s for t in 합칠것 for s in t.문제)) + ["제목 줄 아래에 자료가 없습니다"]
+    for t in 합칠것:
+        결과.뺀행 += [(t.이름, n) for n in t.뺀행]
+        if not t.행들:
+            if 자료:
+                결과.알림.append(f"자료가 없는 시트: {t.이름}")
+            continue
+        결과.행들 += t.행들
+        if 결과.여러시트:
+            결과.시트문제 += [f"'{t.이름}' 시트: {s}" for s in t.문제]
+            결과.알림 += [f"'{t.이름}' 시트: {s}" for s in t.알림]
+            for 줄 in t.행들:
+                줄.시트문제 = t.문제
+        else:
+            결과.문제 += t.문제
+            결과.알림 += t.알림
+    결과.읽은행 = len(결과.행들)
+    결과.시트문제 += [f"'{t.이름}' 시트를 합치지 못했습니다: {t.건너뜀}" for t in 못합침]
+    if 못합침:
+        결과.비교못함 = True
+    if 결과.여러시트:
+        결과.알림.insert(0, "합친 시트: " + ", ".join(f"{t.이름} {len(t.행들)}행" for t in 자료))
+    if 딴시트:
+        결과.알림.append(f"규칙의 열 이름이 없어 읽지 않은 시트: {', '.join(딴시트)}")
+    return 결과
+
+
+def 시트읽기(값시트, 식시트, 규: 규칙):
+    """규칙의 열 이름이 하나도 없는 시트면 None을 돌려준다."""
+    결과 = 시트결과(식시트.title)
     # 규칙의 열 이름이 가장 많이 나오는 줄을 제목 줄로 본다
     제목번호, 맞은수 = 0, 0
     for n, 줄 in enumerate(값시트.iter_rows(max_row=제목줄_찾을_범위, values_only=True), 1):
         수 = len({규.별칭[정리(v)] for v in 줄 if 정리(v) in 규.별칭})
         if 수 > 맞은수:
             제목번호, 맞은수 = n, 수
+    if not 맞은수:
+        return None
     if 맞은수 * 2 <= len(규.열):
-        결과.건너뜀 = "규칙의 열 이름이 절반 넘게 맞는 제목 줄이 없습니다. 다른 소재의 파일인지 확인해 주세요"
+        결과.건너뜀 = 제목줄없음
         return 결과
     병합 = [str(m) for m in 값시트.merged_cells.ranges if m.max_row >= 제목번호]
     if 병합:
         결과.건너뜀 = f"제목 줄이나 자료에 병합된 칸이 있습니다({', '.join(sorted(병합)[:5])})"
         return 결과
-    딴시트 = [ws.title for ws in 값책.worksheets[1:] if any(not 빈값(v) for 줄 in ws.iter_rows(values_only=True) for v in 줄)]
-    if 딴시트:
-        결과.알림.append(f"읽지 않은 시트: {', '.join(딴시트)}")
 
     자리, 모름 = {}, {}   # 열 이름 → 칸 위치, 칸 위치 → 규칙에 없는 제목
     for j, v in enumerate(next(값시트.iter_rows(min_row=제목번호, max_row=제목번호, values_only=True))):
@@ -266,12 +334,9 @@ def 파일읽기(경로: Path, 규: 규칙) -> 파일결과:
                 기타.append(f"{모름.get(j, get_column_letter(j + 1) + '열')}={v}")
                 if j not in 모름:
                     제목없는열.add(get_column_letter(j + 1))
-        결과.읽은행 += 1
-        결과.행들.append(행(번호, 원본, "; ".join(기타), 수식문제))
+        결과.행들.append(행(번호, 원본, "; ".join(기타), 수식문제, 시트=결과.이름))
     if 제목없는열:
         결과.문제.append(f"제목 없이 값만 있는 열이 있습니다: {', '.join(sorted(제목없는열))}")
-    if not 결과.읽은행:
-        결과.문제.append("제목 줄 아래에 자료가 없습니다")
     return 결과
 
 
@@ -368,7 +433,7 @@ def 중복검사(파일들: list, 규: 규칙):
                     묶음[열쇠].append((f, 줄))
         for 같은것 in 묶음.values():
             for f, 줄 in 같은것 if len(같은것) > 1 else ():
-                곳들 = [f"{'이 파일' if g is f else g.이름} {다른.번호}행" for g, 다른 in 같은것 if 다른 is not 줄]
+                곳들 = [f"{'이 파일' if g is f else g.이름} {위치(다른, g.여러시트)}" for g, 다른 in 같은것 if 다른 is not 줄]
                 더 = f" 외 {len(곳들) - 3}곳" if len(곳들) > 3 else ""
                 줄.문제.append(("중복", f"{', '.join(칸들)} 값이 {', '.join(곳들[:3])}{더}과 같습니다"))
 
@@ -378,8 +443,11 @@ def 검사하기(파일들: list, 규: 규칙):
     for f in 파일들:
         for 줄 in f.행들:
             행검사(줄, 규)
-        if 규.중복 and (f.건너뜀 or any(비교열 - 줄.원본.keys() for 줄 in f.행들)):
-            f.비교못함 = True
+        빠진시트 = list(dict.fromkeys(줄.시트 for 줄 in f.행들 if 비교열 - 줄.원본.keys()))
+        f.비교못함 = bool(규.중복 and (f.건너뜀 or f.비교못함 or 빠진시트))
+        if 규.중복 and 빠진시트 and f.여러시트:
+            f.알림.append(f"중복 비교에서 빠진 시트: {', '.join(빠진시트)}")
+        elif 규.중복 and (f.건너뜀 or 빠진시트):
             f.알림.append("이 파일은 중복 비교에서 빠졌습니다")
     중복검사(파일들, 규)
 
@@ -413,22 +481,24 @@ def 저장하기(폴더: Path, 파일들: list, 규: 규칙):
     for f in 파일들:
         통과수 = 0
         for 줄 in f.행들:
-            if f.문제 or 줄.문제:
-                종류 = (["파일"] if f.문제 else []) + [k for k, _ in 줄.문제]
-                이유 = f.문제 + [s for _, s in 줄.문제]
-                확인.append([", ".join(dict.fromkeys(종류)), " / ".join(이유), f.이름, 줄.번호,
+            if f.문제 or 줄.시트문제 or 줄.문제:
+                종류 = (["파일"] if f.문제 else []) + (["시트"] if 줄.시트문제 else []) + [k for k, _ in 줄.문제]
+                이유 = f.문제 + 줄.시트문제 + [s for _, s in 줄.문제]
+                확인.append([", ".join(dict.fromkeys(종류)), " / ".join(이유), f.이름, 줄.시트, 줄.번호,
                            *(줄.원본.get(c) for c in 이름들), 줄.기타 or None])
             else:
                 통과수 += 1
-                통과.append([*(줄.값.get(c) for c in 이름들), f.이름, 줄.번호])
-        고칠곳 = [f"- {줄.번호}행: {s}." for 줄 in f.행들 for _, s in 줄.문제]
-        상태 = "읽지 못함" if f.건너뜀 else "확인 필요" if f.문제 or 고칠곳 else "완료"
-        뺀말 = [f"합계 행 {', '.join(map(str, f.뺀행))}행을 뺐습니다"] if f.뺀행 else []
+                통과.append([*(줄.값.get(c) for c in 이름들), f.이름, 줄.시트, 줄.번호])
+        고칠곳 = [f"- {위치(줄, f.여러시트)}: {s}." for 줄 in f.행들 for _, s in 줄.문제]
+        상태 = "읽지 못함" if f.건너뜀 else "확인 필요" if f.문제 or f.시트문제 or 고칠곳 else "완료"
+        뺀말 = [f"합계 행 {', '.join(str(n) for _, n in f.뺀행)}행을 뺐습니다"] if f.뺀행 else []
+        if f.뺀행 and f.여러시트:
+            뺀말 = ["합계 행을 뺐습니다: " + ", ".join(f"'{시트}' 시트 {n}행" for 시트, n in f.뺀행)]
         현황.append([f.제출처 or None, 규.제출처.get(f.제출처) or None, f.이름, 상태, f.읽은행, 통과수,
-                   f.읽은행 - 통과수, len(f.뺀행), " / ".join(([f.건너뜀] if f.건너뜀 else []) + f.문제 + f.알림 + 뺀말) or None])
+                   f.읽은행 - 통과수, len(f.뺀행), " / ".join(([f.건너뜀] if f.건너뜀 else []) + f.문제 + f.시트문제 + f.알림 + 뺀말) or None])
         if 상태 != "완료":
             인사 = f"{규.제출처[f.제출처]} 님, " if 규.제출처.get(f.제출처) else ""
-            전체 = [f"- {s}." for s in ([f.건너뜀] if f.건너뜀 else []) + f.문제]
+            전체 = [f"- {s}." for s in ([f.건너뜀] if f.건너뜀 else []) + f.문제 + f.시트문제]
             요청[f.이름] = "\n".join([f"{인사}{f.이름}에서 확인할 곳이 있습니다.", *전체, *고칠곳,
                                   "고친 파일을 같은 이름으로 다시 보내 주세요.", ""])
     낸곳 = {f.제출처 for f in 파일들}
@@ -440,9 +510,9 @@ def 저장하기(폴더: Path, 파일들: list, 규: 규칙):
         raise 안내오류(f"읽은 행({읽은})과 결과의 행({len(통과)} + {len(확인)})이 달라 저장하지 않았습니다.")
 
     wb = Workbook()
-    시트쓰기(wb.active, [*이름들, "원래 파일", "행 번호"], 통과)
+    시트쓰기(wb.active, [*이름들, "원래 파일", "시트", "행 번호"], 통과)
     wb.active.title = "취합"
-    시트쓰기(wb.create_sheet("확인 필요"), ["문제 종류", "이유", "원래 파일", "행 번호", *이름들, "규칙에 없는 열"], 확인)
+    시트쓰기(wb.create_sheet("확인 필요"), ["문제 종류", "이유", "원래 파일", "시트", "행 번호", *이름들, "규칙에 없는 열"], 확인)
     시트쓰기(wb.create_sheet("제출 현황"), ["제출처", "담당자", "파일", "상태", "읽은 행", "통과한 행", "확인할 행", "뺀 행", "이유"], 현황)
 
     바탕 = 폴더 / "결과" / f"{dt.datetime.now():%Y-%m-%d_%H%M%S}"
@@ -480,7 +550,7 @@ def 실행(폴더: Path) -> Path:
     for 이름, n in 수.items():
         print(f"  {이름}: {n:,}")
     if 못함 := sum(f.비교못함 for f in 파일들):
-        print(f"주의: 파일 {못함}개가 중복 비교에서 빠졌습니다. 고친 뒤 다시 실행해야 중복 확인이 끝납니다.")
+        print(f"주의: 파일 {못함}개는 전체나 일부가 중복 비교에서 빠졌습니다. 고친 뒤 다시 실행해야 중복 확인이 끝납니다.")
     print(f"결과: {결과}")
     return 결과
 
