@@ -23,6 +23,7 @@ for _ in $(seq 60); do
   curl -sf localhost:5680/healthz/readiness >/dev/null && curl -sf localhost:8090 >/dev/null && break
   sleep 1
 done
+echo "현황:   http://localhost:8090/dashboard"
 echo "메일함: http://localhost:8090"
 echo "n8n:    http://localhost:5680"
 echo "끄기:   docker compose -f \"$PWD/compose.yaml\" down   (가짜 메일함의 메일은 지워집니다)"

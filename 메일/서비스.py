@@ -8,7 +8,8 @@ n8n이 부르는 주소
     POST /notice   담당자에게 알릴 초안을 준비한다  {key, subject, body}
     POST /draft    초안 하나를 임시보관함에 넣는다  {id}
 사람이 보는 주소
-    GET  /         메일함과 임시보관함
+    GET  /           메일함과 임시보관함
+    GET  /dashboard  작업별 취합 현황
 
 메일을 보내는 코드는 없다. 자세한 동작은 docs/spec-메일연결.md에 있다.
 """
@@ -25,11 +26,14 @@ import re
 import sys
 import threading
 import unicodedata
+import urllib.request
 from email.message import EmailMessage
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import 대시보드
 import 취합 as 취합기
 
 최대크기 = 40 * 1024 * 1024
@@ -188,6 +192,13 @@ class 연결서버:
         self.기록저장()
         return {"task": 작업, "drafts": self.대기목록(f"{작업}/")}
 
+    @staticmethod
+    def 낸곳(폴더: Path, 규) -> set:
+        (폴더 / "받은파일").mkdir(exist_ok=True)
+        파일들 = [취합기.파일결과(unicodedata.normalize("NFC", f.name)) for f in 취합기.받은파일목록(폴더 / "받은파일")]
+        취합기.제출처찾기(파일들, 규)
+        return {f.제출처 for f in 파일들}
+
     def 미제출알림(self, d: dict, 오늘=None) -> dict:
         오늘, 만든것 = 오늘 or dt.date.today(), []
         for 작업, 폴더 in self.작업폴더들().items():
@@ -195,10 +206,7 @@ class 연결서버:
                 규 = 취합기.규칙읽기(폴더 / "규칙.xlsx")
             except 취합기.안내오류:
                 continue   # 규칙 문제는 취합할 때 알린다
-            (폴더 / "받은파일").mkdir(exist_ok=True)
-            파일들 = [취합기.파일결과(unicodedata.normalize("NFC", f.name)) for f in 취합기.받은파일목록(폴더 / "받은파일")]
-            취합기.제출처찾기(파일들, 규)
-            낸곳 = {f.제출처 for f in 파일들}
+            낸곳 = self.낸곳(폴더, 규)
             for 곳, (주소, 마감) in 규.연락.items():
                 열쇠 = f"{작업}/미제출/{곳}"
                 if 곳 in 낸곳:
@@ -273,6 +281,50 @@ class 연결서버:
         self.기록저장()
         return {"id": 열쇠, "result": "넣음", "to": d["to"]}
 
+    def 현황(self, 이력) -> list:
+        """대시보드에 보일 작업별 상태. 이력은 n8n의 '취합 이력' 표이고 나머지는 지금 폴더에서 읽는다."""
+        이력 = [r | {"때": dt.datetime.fromisoformat(r["createdAt"]).astimezone()} for r in sorted(이력, key=lambda r: r["id"])]
+        일들 = []
+        for 작업, 폴더 in self.작업폴더들().items():
+            내것 = [r for r in 이력 if r["task"] == 작업]
+            마지막 = next((r for r in reversed(내것) if r["status"] == "ok"), None)
+            초안들 = self.기록["넣은초안"].keys() | self.기록["대기초안"].keys()
+            지난지문 = self.기록["취합한상태"].get(작업)
+            안낸곳, 제출처수 = None, 0
+            try:
+                규 = 취합기.규칙읽기(폴더 / "규칙.xlsx")
+            except 취합기.안내오류:
+                상태 = "규칙 오류"
+            else:
+                낸곳 = self.낸곳(폴더, 규)
+                안낸곳 = [(곳, 담당, 규.연락[곳][1]) for 곳, 담당 in 규.제출처.items() if 곳 not in 낸곳]
+                제출처수 = len(규.제출처)
+                if not 취합기.받은파일목록(폴더 / "받은파일"):
+                    상태 = "제출 기다림"
+                elif not 지난지문 and f"{작업}/보류" in 초안들:   # 보류하면 취합한상태를 지운다
+                    상태 = "요청 보류"
+                elif 지난지문 != self.상태지문(폴더):
+                    상태 = "취합 전"
+                elif not 마지막:
+                    상태 = "결과 모름"
+                elif 마지막["to_check"] or 마지막["unread"]:
+                    상태 = "확인할 행 있음"
+                else:
+                    상태 = "제출 기다림" if 안낸곳 else "끝남"
+            일들.append({"작업": 작업, "상태": 상태, "마지막": 마지막, "이력": 내것, "안낸곳": 안낸곳, "제출처수": 제출처수})
+        return 일들
+
+    def 현황화면(self, 이력주소) -> str:
+        try:
+            with urllib.request.urlopen(이력주소, timeout=5) as 답:
+                이력, 오류 = [r for r in json.load(답) if r.get("id")], False
+        except (OSError, ValueError) as e:
+            print(f"취합 이력을 읽지 못함: {e}", file=sys.stderr, flush=True)
+            이력, 오류 = [], True
+        with self.잠금:
+            일들 = self.현황(이력)
+        return 대시보드.그리기(일들, 오류, dt.datetime.now())
+
     def 화면(self) -> str:
         칸 = []
         for 이름, 편지함 in (("임시보관함 (보내기 전 초안)", "Drafts"), ("받은 메일", "INBOX")):
@@ -290,7 +342,7 @@ class 연결서버:
                 "<style>body{font:16px/1.6 system-ui;max-width:860px;margin:32px auto;padding:0 20px;color:#1c2733}"
                 "details{border-bottom:1px solid #d9e0e6;padding:10px 0}summary{cursor:pointer}summary span{display:block;color:#566573;font-size:14px}"
                 "pre{white-space:pre-wrap;font:inherit;background:#f3f6f8;padding:14px;border-radius:6px}</style>"
-                f"<h1>시험용 메일함</h1><p>이 컴퓨터 안에서만 도는 가짜 메일함입니다. 새로고침하면 최신 상태가 보입니다.</p>{''.join(칸)}")
+                f"<h1>시험용 메일함</h1><p>이 컴퓨터 안에서만 도는 가짜 메일함입니다. 새로고침하면 최신 상태가 보입니다. <a href='/dashboard'>취합 현황 보기</a></p>{''.join(칸)}")
 
 
 def 처리기(서버: 연결서버):
@@ -305,6 +357,8 @@ def 처리기(서버: 연결서버):
         def do_GET(self):
             if self.path == "/":
                 self.답하기(200, 서버.화면().encode(), "text/html; charset=utf-8")
+            elif self.path == "/dashboard":
+                self.답하기(200, 서버.현황화면(os.environ["HISTORY_URL"]).encode(), "text/html; charset=utf-8")
             else:
                 self.답하기(404, b"", "text/plain")
 

@@ -177,6 +177,46 @@ def test_알림은_담당자에게_한번만(서버):
     assert 서버.알림(d)["drafts"] == [] and 서버.함.초안들[0]["To"] == "manager@example.test"
 
 
+def 이력(번, 확인, 상태="ok"):
+    return {"id": 번, "task": "비품", "status": 상태, "files": 1, "rows": 10, "passed": 10 - 확인, "to_check": 확인, "unread": 0,
+            "missing": 1, "ratio": 확인 * 10, "createdAt": f"2026-12-26T0{번}:00:00.000Z"}
+
+
+def test_대시보드_상태는_지금_폴더를_따른다(서버, tmp_path):
+    규칙쓰기(tmp_path / "비품", 제출처=[("가팀", "김담당"), ("나팀", "<b>")])
+
+    def 상태(*이력들):
+        return 서버.현황(이력들)[0]["상태"]
+    assert 상태() == "제출 기다림"
+    서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [나쁜행])))
+    assert 상태() == "취합 전"
+    서버.취합()
+    assert 상태(이력(1, 1)) == "확인할 행 있음" and 상태(이력(1, 0)) == "제출 기다림"
+    서버.보류({"task": "비품", "ratio": 100, "limit": 50})
+    assert 상태(이력(1, 1)) == "요청 보류"
+    서버.취합()
+    일 = 서버.현황([이력(2, 3), 이력(1, 8), 이력(3, 0, "rule_error")])[0]
+    assert 일["마지막"]["to_check"] == 3 and 일["안낸곳"] == [("나팀", "<b>", None)]   # 순서가 섞여 와도 마지막으로 된 취합을 쓴다
+    규칙쓰기(tmp_path / "비품", 제출처=[("가팀", ""), ("가팀", "")])
+    assert 상태(이력(1, 1)) == "규칙 오류"
+
+
+def test_대시보드_그림은_멈춘_회차에서_끊기고_글자를_안전하게_쓴다(서버, tmp_path):
+    규칙쓰기(tmp_path / "비품", 제출처=[("나팀", "<b>")])
+    그리기 = lambda *r: s.대시보드.그리기(서버.현황(r), False, s.dt.datetime(2026, 12, 26))
+    화면 = 그리기(이력(1, 8), 이력(2, 5), 이력(3, 0, "rule_error"), 이력(4, 2))
+    assert 화면.count("stroke-width=2 stroke-linecap") == 1 and 화면.count("class=점 ") == 3
+    assert "나팀 (&lt;b&gt;)" in 화면 and "규칙 오류로 취합하지 못함" in 화면
+    assert "두 번 이상 취합하면" in 그리기(이력(1, 8))
+
+
+def test_n8n이_꺼져도_대시보드는_열린다(서버, tmp_path):
+    서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [나쁜행])))
+    서버.취합()
+    화면 = 서버.현황화면("http://127.0.0.1:9/history")
+    assert "이력을 읽지 못했습니다" in 화면 and 화면.count("<b>모름</b>") == 2 and "결과 모름" in 화면
+
+
 def test_보내는_기능이_없다():
     assert "smtplib" not in (뿌리 / "메일" / "서비스.py").read_text(encoding="utf-8")
     for f in (뿌리 / "메일" / "흐름").glob("*.json"):

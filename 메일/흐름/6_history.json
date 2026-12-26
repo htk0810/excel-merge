@@ -1,0 +1,152 @@
+{
+  "id": "excelHistory0001",
+  "name": "엑셀 취합 6. 이력 내주기",
+  "nodes": [
+    {
+      "id": "설명",
+      "name": "설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -220
+      ],
+      "parameters": {
+        "content": "## 6. 대시보드에 취합 이력 건네기\n대시보드를 열 때마다 연결 서버가 이 주소를 부릅니다. 읽기만 합니다.\n표가 아직 없으면 빈 표부터 만듭니다. 새로고침할 때마다 쌓이지 않도록 성공한 실행은 기록하지 않습니다.",
+        "width": 800,
+        "height": 150,
+        "color": 4
+      }
+    },
+    {
+      "id": "대시보드가 부름",
+      "name": "대시보드가 부름",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "GET",
+        "path": "history",
+        "responseMode": "lastNode",
+        "responseData": "allEntries",
+        "options": {}
+      },
+      "webhookId": "excel-history"
+    },
+    {
+      "id": "취합 이력표 준비",
+      "name": "취합 이력표 준비",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "취합 이력",
+        "columns": {
+          "column": [
+            {
+              "name": "task",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "files",
+              "type": "number"
+            },
+            {
+              "name": "rows",
+              "type": "number"
+            },
+            {
+              "name": "passed",
+              "type": "number"
+            },
+            {
+              "name": "to_check",
+              "type": "number"
+            },
+            {
+              "name": "unread",
+              "type": "number"
+            },
+            {
+              "name": "missing",
+              "type": "number"
+            },
+            {
+              "name": "ratio",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "취합 이력 모두 읽기",
+      "name": "취합 이력 모두 읽기",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "취합 이력"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "대시보드가 부름": {
+      "main": [
+        [
+          {
+            "node": "취합 이력표 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "취합 이력표 준비": {
+      "main": [
+        [
+          {
+            "node": "취합 이력 모두 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Seoul",
+    "errorWorkflow": "excelError000001",
+    "saveDataSuccessExecution": "none"
+  }
+}

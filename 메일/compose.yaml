@@ -17,6 +17,7 @@ services:
       IMAP_PASSWORD: test-only
       MANAGER_ADDRESS: manager@example.test
       WORK_DIR: /work
+      HISTORY_URL: http://n8n:5678/webhook/history
       TZ: Asia/Seoul
     volumes: ["./작업:/work"]
     ports: ["127.0.0.1:8090:8090"]

@@ -1,4 +1,4 @@
-"""n8n 흐름 여섯 개와 시험용 메일 계정 연결값을 만든다. 흐름을 바꿀 때만 다시 돌린다.
+"""n8n 흐름 일곱 개와 시험용 메일 계정 연결값을 만든다. 흐름을 바꿀 때만 다시 돌린다.
 
 n8n 화면에서 고친 내용은 여기 반영되지 않는다. 흐름을 왜 이렇게 나눴는지는 docs/spec-메일연결.md 4번에 있다.
 """
@@ -67,7 +67,7 @@ def 표쓰기(이름, 표, x, y, 칸들):
                                 "type": t, "canBeUsedToMatch": True} for k, t, _ in 칸들]}, "options": {}})
 
 
-def 저장(파일, 번호, 이름, 노드들, *길들):
+def 저장(파일, 번호, 이름, 노드들, *길들, **더설정):
     """길은 (출발, 도착) 또는 (출발, 도착, 출구 번호)."""
     길 = {}
     for a, b, *출구 in 길들:
@@ -77,7 +77,7 @@ def 저장(파일, 번호, 이름, 노드들, *길들):
         칸[n].append({"node": b, "type": "main", "index": 0})
     이름들 = {n["name"] for n in 노드들}
     assert {x for g in 길들 for x in g[:2]} <= 이름들, 이름
-    설정 = {"executionOrder": "v1", "timezone": "Asia/Seoul"} | ({} if 번호 in (공통, 오류) else {"errorWorkflow": 오류})
+    설정 = {"executionOrder": "v1", "timezone": "Asia/Seoul"} | ({} if 번호 in (공통, 오류) else {"errorWorkflow": 오류}) | 더설정
     (여기 / 파일).write_text(json.dumps({"id": 번호, "name": 이름, "nodes": 노드들, "connections": 길, "active": False, "settings": 설정},
                                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -207,6 +207,15 @@ return [{ json: { key: `주간보고/${오늘}`, subject: `엑셀 취합 주간 
     호출("오류 초안 준비", "notice", 440, 0, 오류글),
     초안저장("오류 초안 저장", 660, 0),
 ], ("흐름이 실패함", "30초 기다리기"), ("30초 기다리기", "오류 초안 준비"), ("오류 초안 준비", "오류 초안 저장"))
+
+# ── 6. 이력 내주기 ──
+저장("6_history.json", "excelHistory0001", "엑셀 취합 6. 이력 내주기", [
+    메모("설명", -40, -220, 800, 150, "## 6. 대시보드에 취합 이력 건네기\n대시보드를 열 때마다 연결 서버가 이 주소를 부릅니다. 읽기만 합니다.\n표가 아직 없으면 빈 표부터 만듭니다. 새로고침할 때마다 쌓이지 않도록 성공한 실행은 기록하지 않습니다.", 4),
+    노드("대시보드가 부름", "webhook", 2, 0, 0, {"httpMethod": "GET", "path": "history", "responseMode": "lastNode", "responseData": "allEntries", "options": {}}, webhookId="excel-history"),
+    표준비("취합 이력표 준비", "취합 이력", 240, 0, 취합칸),
+    노드("취합 이력 모두 읽기", "dataTable", 1.1, 480, 0, {"resource": "row", "operation": "get", "dataTableId": {"__rl": True, "mode": "name", "value": "취합 이력"},
+                                                "returnAll": True}, executeOnce=True, alwaysOutputData=True),
+], ("대시보드가 부름", "취합 이력표 준비"), ("취합 이력표 준비", "취합 이력 모두 읽기"), saveDataSuccessExecution="none")
 
 (여기 / "credentials.json").write_text(json.dumps([{
     "id": "excelImap0000001", "name": "시험용 메일함", "type": "imap",
