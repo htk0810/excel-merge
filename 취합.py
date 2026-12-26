@@ -22,7 +22,7 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-합계말 = {"합계", "총계", "소계", "계"}
+합계말 = {"합계", "총합계", "총계", "소계", "계"}
 종류들 = ("글자", "숫자", "날짜")
 제목줄_찾을_범위 = 20
 
@@ -243,7 +243,7 @@ def 파일읽기(경로: Path, 규: 규칙) -> 파일결과:
         번호 = 식줄[0].row
         값들 = [c.value for c in 값줄]
         원본 = {이름: 값들[j] for 이름, j in 자리.items()}
-        if any(정리(v) in 합계말 for v in 값들) and any(빈값(원본.get(이름)) for 이름 in 필수):
+        if any(정리(v).rstrip(":：") in 합계말 for v in 값들) and any(빈값(원본.get(이름)) for 이름 in 필수):
             결과.뺀행.append(번호)
             continue
         수식문제 = {}
@@ -356,7 +356,7 @@ def 중복검사(파일들: list, 규: 규칙):
         묶음 = defaultdict(list)
         for f in 파일들:
             for 줄 in f.행들:
-                열쇠 = tuple(정리(줄.값.get(c)) for c in 칸들)
+                열쇠 = tuple(정리(줄.값.get(c)).casefold() for c in 칸들)
                 if all(열쇠):
                     묶음[열쇠].append((f, 줄))
         for 같은것 in 묶음.values():
