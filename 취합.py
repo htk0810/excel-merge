@@ -1,0 +1,511 @@
+"""같은 양식의 엑셀 파일을 한 표로 합치고, 확인할 행과 수정 요청문을 따로 만든다.
+
+    python 취합.py 초안 양식.xlsx 작업폴더    규칙.xlsx 초안을 만든다
+    python 취합.py 실행 작업폴더              받은파일 폴더의 엑셀을 취합한다
+    python 취합.py                            작업 폴더를 번호로 골라 취합한다
+
+읽는 순서: 규칙읽기 → 파일읽기 → 검사하기 → 저장하기. 자세한 동작은 docs/spec-엑셀취합.md에 있다.
+"""
+import datetime as dt
+import os
+import re
+import subprocess
+import sys
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.datavalidation import DataValidation
+
+합계말 = {"합계", "총계", "소계", "계"}
+종류들 = ("글자", "숫자", "날짜")
+제목줄_찾을_범위 = 20
+
+
+class 안내오류(Exception):
+    """사용자가 고칠 수 있는 문제. 오류 코드 대신 안내문만 보여준다."""
+
+
+# ── 자료 모양 ──────────────────────────────────────────────
+
+@dataclass
+class 열규칙:
+    이름: str
+    종류: str
+    필수: bool
+
+
+@dataclass
+class 규칙:
+    열: list
+    별칭: dict                                   # 정리한 이름 → 열 이름
+    계산: list = field(default_factory=list)     # (왼쪽 열, 기호, 오른쪽 열이나 숫자, 결과 열)
+    중복: list = field(default_factory=list)     # [열 이름, ...]의 목록
+    제출처: dict = field(default_factory=dict)   # 제출처 → 담당자
+
+
+@dataclass
+class 행:
+    번호: int
+    원본: dict                                   # 열 이름 → 적힌 값 그대로
+    기타: str = ""                               # 규칙에 없는 열의 값
+    수식문제: dict = field(default_factory=dict) # 열 이름 → 이유
+    값: dict = field(default_factory=dict)       # 형식을 맞춘 값
+    문제: list = field(default_factory=list)     # (종류, 이유)
+
+
+@dataclass
+class 파일결과:
+    이름: str
+    행들: list = field(default_factory=list)
+    읽은행: int = 0
+    뺀행: list = field(default_factory=list)
+    건너뜀: str = ""                             # 읽지 못한 이유
+    문제: list = field(default_factory=list)     # 파일 전체의 문제
+    알림: list = field(default_factory=list)     # 취합에는 지장 없는 내용
+    제출처: str = ""
+    비교못함: bool = False
+
+
+# ── 작은 도구 ──────────────────────────────────────────────
+
+def 정리(v) -> str:
+    """비교용 글자. 띄어쓰기를 없애고, 맥과 윈도우가 다르게 저장하는 한글을 하나로 맞춘다."""
+    return re.sub(r"\s+", "", unicodedata.normalize("NFC", "" if v is None else str(v)))
+
+
+def 빈값(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
+
+
+def 조사(말: str, 받침있음: str, 받침없음: str) -> str:
+    끝 = ord(말[-1]) if 말 else 0
+    return 말 + (받침있음 if 0xAC00 <= 끝 <= 0xD7A3 and (끝 - 0xAC00) % 28 else 받침없음)
+
+
+def 쉼표나누기(v) -> list:
+    return [s.strip() for s in str(v or "").split(",") if s.strip()]
+
+
+# ── 규칙 읽기 ──────────────────────────────────────────────
+
+def 규칙읽기(경로: Path) -> 규칙:
+    if not 경로.exists():
+        raise 안내오류(f"{경로}가 없습니다. 먼저 '초안' 명령으로 규칙 파일을 만들어 주세요.")
+    try:
+        wb = load_workbook(경로, data_only=True)
+    except Exception:
+        raise 안내오류(f"{경로}를 열 수 없습니다. 파일이 깨졌거나 암호가 걸려 있습니다.")
+
+    def 줄들(시트, 칸수):
+        if 시트 in wb.sheetnames:
+            for n, 줄 in enumerate(wb[시트].iter_rows(min_row=2, max_col=칸수, values_only=True), 2):
+                if not all(빈값(v) for v in 줄):
+                    yield n, [v.strip() if isinstance(v, str) else v for v in 줄]
+
+    잘못, 열, 별칭 = [], [], {}
+    for n, (이름, 다른이름, 종류, 필수) in 줄들("열", 4):
+        if 빈값(이름):
+            잘못.append(f"'열' 시트 A{n}: 열 이름이 비어 있습니다.")
+            continue
+        이름 = str(이름)
+        if 종류 not in 종류들:
+            잘못.append(f"'열' 시트 C{n}: 종류는 글자, 숫자, 날짜 중 하나여야 합니다.")
+        if not (빈값(필수) or 필수 == "예"):
+            잘못.append(f"'열' 시트 D{n}: 필수는 '예'로 적거나 비워 주세요.")
+        for 별 in [이름, *쉼표나누기(다른이름)]:
+            if 별칭.get(정리(별), 이름) != 이름 or (별 == 이름 and any(c.이름 == 이름 for c in 열)):
+                잘못.append(f"'열' 시트 {n}행: '{별}'이 두 번 나옵니다.")
+            별칭[정리(별)] = 이름
+        열.append(열규칙(이름, 종류, 필수 == "예"))
+    if not 열 and not 잘못:
+        잘못.append("'열' 시트에 열 이름을 하나 이상 적어 주세요.")
+
+    종류표 = {c.이름: c.종류 for c in 열}
+    계산 = []
+    for n, (왼, 기호, 오른, 결과) in 줄들("계산", 4):
+        기호 = {"x": "×", "X": "×", "*": "×"}.get(기호, 기호)
+        if 기호 not in ("×", "+"):
+            잘못.append(f"'계산' 시트 B{n}: 기호는 × 또는 +여야 합니다.")
+        for 칸, v in (("A", 왼), ("C", 오른), ("D", 결과)):
+            if 칸 == "C" and isinstance(v, (int, float)):
+                continue
+            if 종류표.get(v) != "숫자":
+                잘못.append(f"'계산' 시트 {칸}{n}: '{v or ''}'은(는) '열' 시트에 있는 숫자 열이 아닙니다.")
+        계산.append((왼, 기호, 오른, 결과))
+    중복 = []
+    for n, (칸들,) in 줄들("중복", 1):
+        이름들 = 쉼표나누기(칸들)
+        잘못 += [f"'중복' 시트 A{n}: '{v}'은(는) '열' 시트에 없는 이름입니다." for v in 이름들 if v not in 종류표]
+        중복.append(이름들)
+    제출처 = {}
+    for n, (곳, 담당) in 줄들("제출처", 2):
+        if 빈값(곳) or 정리(곳) in map(정리, 제출처):
+            잘못.append(f"'제출처' 시트 A{n}: 제출처가 비었거나 두 번 나옵니다.")
+        제출처[str(곳)] = str(담당 or "")
+    if 잘못:
+        raise 안내오류("규칙 파일에서 고칠 곳이 있어 취합을 시작하지 않았습니다.\n- " + "\n- ".join(잘못))
+    return 규칙(열, 별칭, 계산, 중복, 제출처)
+
+
+# ── 파일 읽기 ──────────────────────────────────────────────
+
+def 초안만들기(양식: Path, 폴더: Path):
+    규칙경로 = 폴더 / "규칙.xlsx"
+    if 규칙경로.exists():
+        raise 안내오류(f"{규칙경로}가 이미 있어 덮어쓰지 않았습니다. 새로 만들려면 먼저 다른 곳으로 옮겨 주세요.")
+    try:
+        ws = load_workbook(양식, data_only=True).worksheets[0]
+    except Exception:
+        raise 안내오류(f"{양식}을(를) 열 수 없습니다. .xlsx 파일이 맞는지 확인해 주세요.")
+    for n, 줄 in enumerate(ws.iter_rows(max_row=제목줄_찾을_범위, values_only=True), 1):
+        이름들 = list(dict.fromkeys(" ".join(str(v).split()) for v in 줄 if not 빈값(v)))
+        if len(이름들) >= 2:
+            break
+    else:
+        raise 안내오류(f"{양식}의 앞 {제목줄_찾을_범위}줄에서 제목 줄을 찾지 못했습니다.")
+
+    wb = Workbook()
+    wb.active.title = "열"
+    for 시트, 제목, 줄들 in (
+        ("열", ["열 이름", "같은 뜻의 이름", "종류", "필수"], [[v, None, "글자", None] for v in 이름들]),
+        ("계산", ["왼쪽 열", "기호", "오른쪽", "결과 열"], []),
+        ("중복", ["함께 비교할 열"], []),
+        ("제출처", ["제출처", "담당자"], []),
+    ):
+        시트쓰기(wb[시트] if 시트 in wb.sheetnames else wb.create_sheet(시트), 제목, 줄들)
+        for j in range(1, len(제목) + 1):
+            wb[시트].column_dimensions[get_column_letter(j)].width = 24
+    for 시트, 범위, 고를것 in (("열", "C2:C200", "글자,숫자,날짜"), ("열", "D2:D200", "예"), ("계산", "B2:B200", "×,+")):
+        목록 = DataValidation(type="list", formula1=f'"{고를것}"', allow_blank=True)
+        목록.add(범위)
+        wb[시트].add_data_validation(목록)
+    (폴더 / "받은파일").mkdir(parents=True, exist_ok=True)
+    wb.save(규칙경로)
+    print(f"{n}번째 줄을 제목 줄로 읽었습니다: {', '.join(이름들)}")
+    print(f"{규칙경로}를 만들었습니다. 열어서 종류와 필수 항목을 고친 뒤, 취합할 파일을 {폴더 / '받은파일'}에 넣어 주세요.")
+
+
+def 파일읽기(경로: Path, 규: 규칙) -> 파일결과:
+    결과 = 파일결과(unicodedata.normalize("NFC", 경로.name))
+    if 경로.suffix.lower() != ".xlsx":
+        결과.건너뜀 = ".xlsx 파일이 아닙니다"
+        return 결과
+    try:
+        값책, 식책 = load_workbook(경로, data_only=True), load_workbook(경로)
+        값시트, 식시트 = 값책.worksheets[0], 식책.worksheets[0]
+    except Exception:
+        결과.건너뜀 = "파일이 깨졌거나 암호가 걸려 있어 열 수 없습니다"
+        return 결과
+
+    # 규칙의 열 이름이 가장 많이 나오는 줄을 제목 줄로 본다
+    제목번호, 맞은수 = 0, 0
+    for n, 줄 in enumerate(값시트.iter_rows(max_row=제목줄_찾을_범위, values_only=True), 1):
+        수 = len({규.별칭[정리(v)] for v in 줄 if 정리(v) in 규.별칭})
+        if 수 > 맞은수:
+            제목번호, 맞은수 = n, 수
+    if 맞은수 * 2 <= len(규.열):
+        결과.건너뜀 = "규칙의 열 이름이 절반 넘게 맞는 제목 줄이 없습니다. 다른 소재의 파일인지 확인해 주세요"
+        return 결과
+    병합 = [str(m) for m in 값시트.merged_cells.ranges if m.max_row >= 제목번호]
+    if 병합:
+        결과.건너뜀 = f"제목 줄이나 자료에 병합된 칸이 있습니다({', '.join(sorted(병합)[:5])})"
+        return 결과
+    딴시트 = [ws.title for ws in 값책.worksheets[1:] if any(not 빈값(v) for 줄 in ws.iter_rows(values_only=True) for v in 줄)]
+    if 딴시트:
+        결과.알림.append(f"읽지 않은 시트: {', '.join(딴시트)}")
+
+    자리, 모름 = {}, {}   # 열 이름 → 칸 위치, 칸 위치 → 규칙에 없는 제목
+    for j, v in enumerate(next(값시트.iter_rows(min_row=제목번호, max_row=제목번호, values_only=True))):
+        이름 = 규.별칭.get(정리(v))
+        if 이름 and 이름 not in 자리:
+            자리[이름] = j
+        elif 이름:
+            모름[j] = str(v).strip()
+            결과.문제.append(f"'{이름}'에 해당하는 열이 두 번 나옵니다")
+        elif not 빈값(v):
+            모름[j] = str(v).strip()
+            결과.문제.append(f"'{모름[j]}'은(는) 규칙에 없는 열입니다")
+    for c in 규.열:
+        if c.이름 not in 자리:
+            (결과.문제 if c.필수 else 결과.알림).append(f"{'필수 ' if c.필수 else ''}열이 없습니다: {c.이름}")
+
+    필수 = [c.이름 for c in 규.열 if c.필수]
+    제목없는열 = set()
+    for 값줄, 식줄 in zip(값시트.iter_rows(min_row=제목번호 + 1), 식시트.iter_rows(min_row=제목번호 + 1)):
+        if all(빈값(c.value) for c in 식줄):
+            continue
+        번호 = 식줄[0].row
+        값들 = [c.value for c in 값줄]
+        원본 = {이름: 값들[j] for 이름, j in 자리.items()}
+        if any(정리(v) in 합계말 for v in 값들) and any(빈값(원본.get(이름)) for 이름 in 필수):
+            결과.뺀행.append(번호)
+            continue
+        수식문제 = {}
+        for 이름, j in 자리.items():
+            if 식줄[j].data_type == "f" and 값들[j] is None:
+                수식문제[이름] = f"{이름}에 있는 수식의 계산 결과가 저장되어 있지 않습니다"
+                원본[이름] = str(getattr(식줄[j].value, "text", 식줄[j].value))
+            elif 값줄[j].data_type == "e":
+                수식문제[이름] = f"{이름}에 수식 오류({값들[j]})가 있습니다"
+        기타 = []
+        for j, v in enumerate(값들):
+            if j not in 자리.values() and not 빈값(v):
+                기타.append(f"{모름.get(j, get_column_letter(j + 1) + '열')}={v}")
+                if j not in 모름:
+                    제목없는열.add(get_column_letter(j + 1))
+        결과.읽은행 += 1
+        결과.행들.append(행(번호, 원본, "; ".join(기타), 수식문제))
+    if 제목없는열:
+        결과.문제.append(f"제목 없이 값만 있는 열이 있습니다: {', '.join(sorted(제목없는열))}")
+    if not 결과.읽은행:
+        결과.문제.append("제목 줄 아래에 자료가 없습니다")
+    return 결과
+
+
+def 받은파일목록(폴더: Path) -> list:
+    if not 폴더.is_dir():
+        raise 안내오류(f"{폴더} 폴더가 없습니다. 폴더를 만들고 취합할 파일을 넣어 주세요.")
+    return sorted((f for f in 폴더.iterdir() if f.is_file() and not f.name.startswith((".", "~$")) and f.name != "Thumbs.db"),
+                  key=lambda f: unicodedata.normalize("NFC", f.name))
+
+
+def 제출처찾기(파일들: list, 규: 규칙):
+    if not 규.제출처:
+        return
+    for f in 파일들:
+        맞음 = [곳 for 곳 in 규.제출처 if 정리(곳) in 정리(f.이름)]
+        맞음 = [a for a in 맞음 if not any(a != b and 정리(a) in 정리(b) for b in 맞음)]
+        if len(맞음) == 1:
+            f.제출처 = 맞음[0]
+        else:
+            f.문제.append("파일 이름에서 제출처를 찾지 못했습니다" if not 맞음
+                        else f"파일 이름에 제출처가 여러 곳 나옵니다: {', '.join(맞음)}")
+    수 = Counter(f.제출처 for f in 파일들 if f.제출처)
+    for f in 파일들:
+        if 수[f.제출처] > 1:
+            f.문제.append(f"{f.제출처}에서 낸 파일이 {수[f.제출처]}개입니다. 어느 것을 쓸지 정해 주세요")
+
+
+# ── 검사 ───────────────────────────────────────────────────
+
+숫자꼴 = re.compile(r"[+-]?([0-9]+|[0-9]{1,3}(,[0-9]{3})+)(\.[0-9]+)?")
+날짜꼴들 = [re.compile(p) for p in (
+    r"([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})",
+    r"([0-9]{4})\.([0-9]{1,2})\.([0-9]{1,2})\.?",
+    r"([0-9]{4})/([0-9]{1,2})/([0-9]{1,2})",
+    r"([0-9]{4})년([0-9]{1,2})월([0-9]{1,2})일",
+    r"([0-9]{4})([0-9]{2})([0-9]{2})",
+)]
+
+
+def 값바꾸기(v, 종류: str):
+    """뜻이 하나인 값만 형식을 맞춘다. 읽을 수 없으면 ValueError를 낸다."""
+    if 종류 == "숫자":
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return v
+        글 = v.strip() if isinstance(v, str) else ""
+        if not 숫자꼴.fullmatch(글):
+            raise ValueError
+        글 = 글.replace(",", "")
+        return float(글) if "." in 글 else int(글)
+    if 종류 == "날짜":
+        if isinstance(v, dt.datetime):
+            return v.date() if v.time() == dt.time() else v
+        if isinstance(v, dt.date):
+            return v
+        글 = 정리(v) if isinstance(v, (str, int)) else ""
+        for 꼴 in 날짜꼴들:
+            if m := 꼴.fullmatch(글):
+                return dt.date(*map(int, m.groups()))   # 없는 날짜면 여기서 ValueError
+        raise ValueError
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return unicodedata.normalize("NFC", str(v)).strip()
+
+
+def 행검사(줄: 행, 규: 규칙):
+    for c in 규.열:
+        적힌값 = 줄.원본.get(c.이름)
+        if c.이름 in 줄.수식문제:
+            줄.문제.append(("수식", 줄.수식문제[c.이름]))
+        elif 빈값(적힌값):
+            if c.필수 and c.이름 in 줄.원본:   # 열 자체가 없으면 파일 문제로 이미 적었다
+                줄.문제.append(("빈칸", f"{조사(c.이름, '이', '가')} 비어 있습니다"))
+        else:
+            try:
+                줄.값[c.이름] = 값바꾸기(적힌값, c.종류)
+            except ValueError:
+                줄.문제.append((c.종류, f"{조사(c.이름, '을', '를')} {'숫자로' if c.종류 == '숫자' else '날짜로'} 읽을 수 없습니다: {적힌값}"))
+    for 왼, 기호, 오른, 결과 in 규.계산:
+        a, b, 적힌 = 줄.값.get(왼), 오른 if isinstance(오른, (int, float)) else 줄.값.get(오른), 줄.값.get(결과)
+        if None in (a, b, 적힌):
+            continue
+        맞는값 = a * b if 기호 == "×" else a + b
+        if abs(맞는값 - 적힌) > 1e-6:
+            줄.문제.append(("계산", f"{왼} {기호} {오른} = {맞는값:,}인데 {결과}에 {적힌:,}(으)로 적혀 있습니다"))
+
+
+def 중복검사(파일들: list, 규: 규칙):
+    for 칸들 in 규.중복:
+        묶음 = defaultdict(list)
+        for f in 파일들:
+            for 줄 in f.행들:
+                열쇠 = tuple(정리(줄.값.get(c)) for c in 칸들)
+                if all(열쇠):
+                    묶음[열쇠].append((f, 줄))
+        for 같은것 in 묶음.values():
+            for f, 줄 in 같은것 if len(같은것) > 1 else ():
+                곳들 = [f"{'이 파일' if g is f else g.이름} {다른.번호}행" for g, 다른 in 같은것 if 다른 is not 줄]
+                더 = f" 외 {len(곳들) - 3}곳" if len(곳들) > 3 else ""
+                줄.문제.append(("중복", f"{', '.join(칸들)} 값이 {', '.join(곳들[:3])}{더}과 같습니다"))
+
+
+def 검사하기(파일들: list, 규: 규칙):
+    비교열 = {c for 칸들 in 규.중복 for c in 칸들}
+    for f in 파일들:
+        for 줄 in f.행들:
+            행검사(줄, 규)
+        if 규.중복 and (f.건너뜀 or any(비교열 - 줄.원본.keys() for 줄 in f.행들)):
+            f.비교못함 = True
+            f.알림.append("이 파일은 중복 비교에서 빠졌습니다")
+    중복검사(파일들, 규)
+
+
+# ── 저장 ───────────────────────────────────────────────────
+
+def 시트쓰기(ws, 제목, 줄들):
+    ws.append(제목)
+    for i, 줄 in enumerate(줄들, 2):
+        for j, v in enumerate(줄, 1):
+            if v is None:
+                continue
+            if isinstance(v, str):
+                v = ILLEGAL_CHARACTERS_RE.sub("", v)
+            칸 = ws.cell(i, j, v)
+            if 칸.data_type in ("f", "e"):   # 받은 글자가 수식으로 실행되지 않게 한다
+                칸.data_type = "s"
+            elif isinstance(v, dt.date) and not isinstance(v, dt.datetime):
+                칸.number_format = "yyyy-mm-dd"
+    for j, 이름 in enumerate(제목, 1):
+        ws.cell(1, j).font = Font(bold=True)
+        ws.cell(1, j).fill = PatternFill("solid", fgColor="E7EEF7")
+        ws.column_dimensions[get_column_letter(j)].width = 60 if 이름 == "이유" else 28 if "파일" in 이름 else 16
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = ws.dimensions
+
+
+def 저장하기(폴더: Path, 파일들: list, 규: 규칙):
+    이름들 = [c.이름 for c in 규.열]
+    통과, 확인, 현황, 요청 = [], [], [], {}
+    for f in 파일들:
+        통과수 = 0
+        for 줄 in f.행들:
+            if f.문제 or 줄.문제:
+                종류 = (["파일"] if f.문제 else []) + [k for k, _ in 줄.문제]
+                이유 = f.문제 + [s for _, s in 줄.문제]
+                확인.append([", ".join(dict.fromkeys(종류)), " / ".join(이유), f.이름, 줄.번호,
+                           *(줄.원본.get(c) for c in 이름들), 줄.기타 or None])
+            else:
+                통과수 += 1
+                통과.append([*(줄.값.get(c) for c in 이름들), f.이름, 줄.번호])
+        고칠곳 = [f"- {줄.번호}행: {s}." for 줄 in f.행들 for _, s in 줄.문제]
+        상태 = "읽지 못함" if f.건너뜀 else "확인 필요" if f.문제 or 고칠곳 else "완료"
+        뺀말 = [f"합계 행 {', '.join(map(str, f.뺀행))}행을 뺐습니다"] if f.뺀행 else []
+        현황.append([f.제출처 or None, 규.제출처.get(f.제출처) or None, f.이름, 상태, f.읽은행, 통과수,
+                   f.읽은행 - 통과수, len(f.뺀행), " / ".join(([f.건너뜀] if f.건너뜀 else []) + f.문제 + f.알림 + 뺀말) or None])
+        if 상태 != "완료":
+            인사 = f"{규.제출처[f.제출처]} 님, " if 규.제출처.get(f.제출처) else ""
+            전체 = [f"- {s}." for s in ([f.건너뜀] if f.건너뜀 else []) + f.문제]
+            요청[f.이름] = "\n".join([f"{인사}{f.이름}에서 확인할 곳이 있습니다.", *전체, *고칠곳,
+                                  "고친 파일을 같은 이름으로 다시 보내 주세요.", ""])
+    낸곳 = {f.제출처 for f in 파일들}
+    미제출 = [곳 for 곳 in 규.제출처 if 곳 not in 낸곳]
+    현황 += [[곳, 규.제출처[곳] or None, None, "미제출", 0, 0, 0, 0, None] for 곳 in 미제출]
+
+    읽은 = sum(f.읽은행 for f in 파일들)
+    if 읽은 != len(통과) + len(확인):
+        raise 안내오류(f"읽은 행({읽은})과 결과의 행({len(통과)} + {len(확인)})이 달라 저장하지 않았습니다.")
+
+    wb = Workbook()
+    시트쓰기(wb.active, [*이름들, "원래 파일", "행 번호"], 통과)
+    wb.active.title = "취합"
+    시트쓰기(wb.create_sheet("확인 필요"), ["문제 종류", "이유", "원래 파일", "행 번호", *이름들, "규칙에 없는 열"], 확인)
+    시트쓰기(wb.create_sheet("제출 현황"), ["제출처", "담당자", "파일", "상태", "읽은 행", "통과한 행", "확인할 행", "뺀 행", "이유"], 현황)
+
+    바탕 = 폴더 / "결과" / f"{dt.datetime.now():%Y-%m-%d_%H%M%S}"
+    결과, n = 바탕, 2
+    while 결과.exists():
+        결과, n = 바탕.with_name(f"{바탕.name}_{n}"), n + 1
+    (결과 / "요청문").mkdir(parents=True)
+    wb.save(결과 / "취합결과.xlsx")
+    같은줄기 = Counter(Path(이름).stem for 이름 in 요청)
+    for 이름, 글 in 요청.items():
+        줄기 = Path(이름).stem if 같은줄기[Path(이름).stem] == 1 else 이름
+        (결과 / "요청문" / f"{줄기}.txt").write_text(글, encoding="utf-8")
+    return 결과, {"파일": len(파일들), "읽은 행": 읽은, "통과": len(통과), "확인 필요": len(확인),
+                "읽지 못한 파일": sum(bool(f.건너뜀) for f in 파일들), "미제출": len(미제출)}
+
+
+# ── 명령 ───────────────────────────────────────────────────
+
+def 실행(폴더: Path) -> Path:
+    규 = 규칙읽기(폴더 / "규칙.xlsx")
+    경로들 = 받은파일목록(폴더 / "받은파일")
+    if not 경로들:
+        raise 안내오류(f"{폴더 / '받은파일'} 폴더가 비어 있습니다. 취합할 파일을 넣어 주세요.")
+    파일들 = [파일읽기(p, 규) for p in 경로들]
+    제출처찾기(파일들, 규)
+    검사하기(파일들, 규)
+    결과, 수 = 저장하기(폴더, 파일들, 규)
+    print("취합을 마쳤습니다.")
+    for 이름, n in 수.items():
+        print(f"  {이름}: {n:,}")
+    if 못함 := sum(f.비교못함 for f in 파일들):
+        print(f"주의: 파일 {못함}개가 중복 비교에서 빠졌습니다. 고친 뒤 다시 실행해야 중복 확인이 끝납니다.")
+    print(f"결과: {결과}")
+    return 결과
+
+
+def 골라서실행():
+    여기 = Path(__file__).resolve().parent
+    폴더들 = sorted({p.parent for 꼴 in ("*/규칙.xlsx", "*/*/규칙.xlsx") for p in 여기.glob(꼴)})
+    if not 폴더들:
+        raise 안내오류("규칙.xlsx가 있는 작업 폴더가 없습니다. README의 '새 소재 추가하기'를 봐 주세요.")
+    print("취합할 작업 폴더의 번호를 입력해 주세요.")
+    for i, p in enumerate(폴더들, 1):
+        print(f"  {i}. {p.relative_to(여기)}")
+    답 = input("번호: ").strip()
+    if not (답.isdecimal() and 1 <= int(답) <= len(폴더들)):
+        raise 안내오류("목록에 있는 번호가 아닙니다.")
+    결과 = 실행(폴더들[int(답) - 1])
+    if sys.platform == "win32":
+        os.startfile(결과)
+    else:
+        subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(결과)], check=False)
+
+
+def main(인자: list) -> int:
+    try:
+        if not 인자:
+            골라서실행()
+        elif 인자[0] == "실행" and len(인자) == 2:
+            실행(Path(인자[1]))
+        elif 인자[0] == "초안" and len(인자) == 3:
+            초안만들기(Path(인자[1]), Path(인자[2]))
+        else:
+            print(__doc__)
+            return 2
+    except 안내오류 as e:
+        print(e)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main([unicodedata.normalize("NFC", a) if i == 0 else a for i, a in enumerate(sys.argv[1:])]))
