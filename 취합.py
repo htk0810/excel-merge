@@ -24,9 +24,14 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
 합계말 = {"합계", "총합계", "총계", "소계", "계"}
+없음말 = {"없음", "내역없음", "집행내역없음", "해당없음", "해당사항없음", "해당내역없음"}
 종류들 = ("글자", "숫자", "날짜")
 제목줄_찾을_범위 = 20
 제목줄없음 = "규칙의 열 이름이 절반 넘게 맞는 제목 줄이 없습니다. 다른 소재의 파일인지 확인해 주세요"
+
+
+class 값문제(ValueError):
+    """값을 읽지 못한 이유를 따로 알려 줄 때 쓴다."""
 
 
 class 안내오류(Exception):
@@ -57,7 +62,7 @@ class 행:
     번호: int
     원본: dict                                   # 열 이름 → 적힌 값 그대로
     기타: str = ""                               # 규칙에 없는 열의 값
-    수식문제: dict = field(default_factory=dict) # 열 이름 → 이유
+    칸문제: dict = field(default_factory=dict)   # 열 이름 → (종류, 이유). 값을 믿을 수 없는 칸
     값: dict = field(default_factory=dict)       # 형식을 맞춘 값
     문제: list = field(default_factory=list)     # (종류, 이유)
     시트: str = ""
@@ -69,6 +74,7 @@ class 시트결과:
     이름: str
     행들: list = field(default_factory=list)
     뺀행: list = field(default_factory=list)
+    없음행: list = field(default_factory=list)   # "집행내역 없음"처럼 낼 자료가 없다고 적은 행
     건너뜀: str = ""                             # 합치지 못한 이유
     문제: list = field(default_factory=list)     # 시트 전체의 문제
     알림: list = field(default_factory=list)
@@ -80,6 +86,7 @@ class 파일결과:
     행들: list = field(default_factory=list)
     읽은행: int = 0
     뺀행: list = field(default_factory=list)     # (시트, 번호)
+    없음행: list = field(default_factory=list)   # (시트, 번호)
     건너뜀: str = ""                             # 읽지 못한 이유
     문제: list = field(default_factory=list)     # 파일 전체의 문제
     시트문제: list = field(default_factory=list) # 일부 시트의 문제. 다른 시트의 행은 통과시킨다
@@ -273,8 +280,11 @@ def 파일읽기(경로: Path, 규: 규칙) -> 파일결과:
     자료 = [t for t in 합칠것 if t.행들]
     결과.여러시트 = len(자료) > 1
     if not 자료:
-        결과.문제 = list(dict.fromkeys(s for t in 합칠것 for s in t.문제)) + ["제목 줄 아래에 자료가 없습니다"]
+        결과.문제 = list(dict.fromkeys(s for t in 합칠것 for s in t.문제))
+        if not any(t.없음행 for t in 합칠것):
+            결과.문제.append("제목 줄 아래에 자료가 없습니다")
     for t in 합칠것:
+        결과.없음행 += [(t.이름, n) for n in t.없음행]
         결과.뺀행 += [(t.이름, n) for n in t.뺀행]
         if not t.행들:
             if 자료:
@@ -314,9 +324,10 @@ def 시트읽기(값시트, 식시트, 규: 규칙):
     if 맞은수 * 2 <= len(규.열):
         결과.건너뜀 = 제목줄없음
         return 결과
-    병합 = [str(m) for m in 값시트.merged_cells.ranges if m.max_row >= 제목번호]
-    if 병합:
-        결과.건너뜀 = f"제목 줄이나 자료에 병합된 칸이 있습니다({', '.join(sorted(병합)[:5])})"
+    병합들 = [m for m in 값시트.merged_cells.ranges if m.max_row >= 제목번호]
+    제목병합 = sorted(str(m) for m in 병합들 if m.min_row <= 제목번호)
+    if 제목병합:
+        결과.건너뜀 = f"제목 줄에 병합된 칸이 있습니다({', '.join(제목병합[:5])})"
         return 결과
 
     자리, 모름 = {}, {}   # 열 이름 → 칸 위치, 칸 위치 → 규칙에 없는 제목
@@ -334,7 +345,9 @@ def 시트읽기(값시트, 식시트, 규: 규칙):
         if c.이름 not in 자리:
             (결과.문제 if c.필수 else 결과.알림).append(f"{'필수 ' if c.필수 else ''}열이 없습니다: {c.이름}")
 
+    채움, 병합칸, 병합행 = 병합나누기(병합들, 값시트, 식시트, 자리, 규, 결과)
     필수 = [c.이름 for c in 규.열 if c.필수]
+    셀열 = [c.이름 for c in 규.열 if c.종류 != "글자" and c.이름 in 자리]
     제목없는열 = set()
     for 값줄, 식줄 in zip(값시트.iter_rows(min_row=제목번호 + 1), 식시트.iter_rows(min_row=제목번호 + 1)):
         if all(빈값(c.value) for c in 식줄):
@@ -345,23 +358,63 @@ def 시트읽기(값시트, 식시트, 규: 규칙):
         if any(정리(v).rstrip(":：") in 합계말 for v in 값들) and any(빈값(원본.get(이름)) for 이름 in 필수):
             결과.뺀행.append(번호)
             continue
-        수식문제 = {}
+        # 금액이나 날짜가 적힌 행은 "없음"이라는 말이 있어도 빼지 않는다
+        if 셀열 and any(정리(v) in 없음말 for v in 값들) and all(
+                빈값(식줄[자리[이름]].value) and (번호, 이름) not in 채움 and (번호, 이름) not in 병합칸
+                or 정리(원본[이름]) in {"-", *없음말} for 이름 in 셀열):
+            결과.없음행.append(번호)
+            continue
+        칸문제 = {}
         for 이름, j in 자리.items():
-            if 식줄[j].data_type == "f" and 값들[j] is None:
-                수식문제[이름] = f"{이름}에 있는 수식의 계산 결과가 저장되어 있지 않습니다"
-                원본[이름] = str(getattr(식줄[j].value, "text", 식줄[j].value))
-            elif 값줄[j].data_type == "e":
-                수식문제[이름] = f"{이름}에 수식 오류({값들[j]})가 있습니다"
+            줄번호 = 채움.get((번호, 이름), 번호)
+            값칸, 식칸 = (값줄[j], 식줄[j]) if 줄번호 == 번호 else (값시트.cell(줄번호, j + 1), 식시트.cell(줄번호, j + 1))
+            원본[이름] = 값칸.value
+            if (번호, 이름) in 병합칸:
+                칸문제[이름] = ("병합", f"{조사(이름, '이', '가')} {병합칸[번호, 이름]}에 병합되어 있어 행마다의 값을 알 수 없습니다")
+            elif 식칸.data_type == "f" and 값칸.value is None:
+                칸문제[이름] = ("수식", f"{이름}에 있는 수식의 계산 결과가 저장되어 있지 않습니다")
+                원본[이름] = str(getattr(식칸.value, "text", 식칸.value))
+            elif 값칸.data_type == "e":
+                칸문제[이름] = ("수식", f"{이름}에 수식 오류({값칸.value})가 있습니다")
         기타 = []
         for j, v in enumerate(값들):
             if j not in 자리.values() and not 빈값(v):
                 기타.append(f"{모름.get(j, get_column_letter(j + 1) + '열')}={v}")
                 if j not in 모름:
                     제목없는열.add(get_column_letter(j + 1))
-        결과.행들.append(행(번호, 원본, "; ".join(기타), 수식문제, 시트=결과.이름))
+        문제 = [("병합", f"여러 열에 걸쳐 병합된 칸이 있습니다({', '.join(병합행[번호])})")] if 번호 in 병합행 else []
+        결과.행들.append(행(번호, 원본, "; ".join(기타), 칸문제, 문제=문제, 시트=결과.이름))
     if 제목없는열:
         결과.문제.append(f"제목 없이 값만 있는 열이 있습니다: {', '.join(sorted(제목없는열))}")
     return 결과
+
+
+def 병합나누기(병합들, 값시트, 식시트, 자리, 규: 규칙, 결과: 시트결과):
+    """자료에 병합된 칸을 채울 것과 사람이 볼 것으로 나눈다. 채운 위치는 결과.알림에 적는다.
+
+    채움: (행, 열 이름) → 값을 가져올 행 / 병합칸: (행, 열 이름) → 병합 위치 / 병합행: 행 → [병합 위치]
+    """
+    채움, 병합칸, 병합행, 채운곳 = {}, {}, defaultdict(list), defaultdict(list)
+    종류 = {c.이름: c.종류 for c in 규.열}
+    열이름 = {j + 1: 이름 for 이름, j in 자리.items()}
+    for m in sorted(병합들, key=lambda m: (m.min_col, m.min_row)):
+        이름들 = [열이름[j] for j in range(m.min_col, m.max_col + 1) if j in 열이름]
+        줄들 = range(m.min_row, min(m.max_row, 식시트.max_row) + 1)
+        if not 이름들:
+            continue
+        if m.min_col != m.max_col:
+            for n in 줄들:
+                병합행[n].append(str(m))
+        elif not 빈값(식시트.cell(m.min_row, m.min_col).value):
+            이름 = 이름들[0]
+            if 종류[이름] == "숫자":   # 금액 하나를 줄마다 채우면 합계가 부푼다
+                병합칸.update({(n, 이름): str(m) for n in 줄들})
+            else:
+                채움.update({(n, 이름): m.min_row for n in 줄들})
+                채운곳[이름].append(str(m))
+    if 채운곳:
+        결과.알림.append("병합된 칸의 값을 채웠습니다: " + ", ".join(f"{이름} {'·'.join(곳)}" for 이름, 곳 in 채운곳.items()))
+    return 채움, 병합칸, 병합행
 
 
 def 받은파일목록(폴더: Path) -> list:
@@ -391,11 +444,14 @@ def 제출처찾기(파일들: list, 규: 규칙):
 # ── 검사 ───────────────────────────────────────────────────
 
 숫자꼴 = re.compile(r"[+-]?([0-9]+|[0-9]{1,3}(,[0-9]{3})+)(\.[0-9]+)?")
-날짜꼴들 = [re.compile(p) for p in (
-    r"([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})",
-    r"([0-9]{4})\.([0-9]{1,2})\.([0-9]{1,2})\.?",
-    r"([0-9]{4})/([0-9]{1,2})/([0-9]{1,2})",
-    r"([0-9]{4})년([0-9]{1,2})월([0-9]{1,2})일",
+# 날짜 뒤의 요일과 시각. 띄어쓰기를 지우고 읽으면 "2026-11-2 14:31"이 21일 4:31도 되므로 사이가 나뉜 것만 받는다
+날짜꼬리 = (r"(?:\s*\(\s*(?P<요일>[월화수목금토일])(?:요일)?\s*\))?"
+         r"(?:(?:[\s,]+|(?<=[.일)]))(?P<시>[0-9]{1,2}):(?P<분>[0-9]{2})(?::(?P<초>[0-9]{2}))?)?")
+날짜꼴들 = [re.compile(p.replace(" ", r"\s*") + 날짜꼬리) for p in (
+    r"([0-9]{4}) - ([0-9]{1,2}) - ([0-9]{1,2})",
+    r"([0-9]{4}) \. ([0-9]{1,2}) \. ([0-9]{1,2})(?: \.)?",
+    r"([0-9]{4}) / ([0-9]{1,2}) / ([0-9]{1,2})",
+    r"([0-9]{4}) 년 ([0-9]{1,2}) 월 ([0-9]{1,2}) 일",
     r"([0-9]{4})([0-9]{2})([0-9]{2})",
 )]
 
@@ -415,10 +471,14 @@ def 값바꾸기(v, 종류: str):
             return v.date() if v.time() == dt.time() else v
         if isinstance(v, dt.date):
             return v
-        글 = 정리(v) if isinstance(v, (str, int)) else ""
+        글 = unicodedata.normalize("NFC", str(v)).strip() if isinstance(v, (str, int)) else ""
         for 꼴 in 날짜꼴들:
             if m := 꼴.fullmatch(글):
-                return dt.date(*map(int, m.groups()))   # 없는 날짜면 여기서 ValueError
+                날 = dt.date(*map(int, m.group(1, 2, 3)))   # 없는 날짜나 시각이면 ValueError
+                시각 = dt.time(int(m["시"] or 0), int(m["분"] or 0), int(m["초"] or 0))
+                if m["요일"] and m["요일"] != "월화수목금토일"[날.weekday()]:
+                    raise 값문제(f"요일이 날짜와 맞지 않습니다({날}은 {'월화수목금토일'[날.weekday()]}요일)")
+                return dt.datetime.combine(날, 시각) if 시각 != dt.time() else 날
         raise ValueError
     if isinstance(v, float) and v.is_integer():
         v = int(v)
@@ -428,14 +488,16 @@ def 값바꾸기(v, 종류: str):
 def 행검사(줄: 행, 규: 규칙):
     for c in 규.열:
         적힌값 = 줄.원본.get(c.이름)
-        if c.이름 in 줄.수식문제:
-            줄.문제.append(("수식", 줄.수식문제[c.이름]))
+        if c.이름 in 줄.칸문제:
+            줄.문제.append(줄.칸문제[c.이름])
         elif 빈값(적힌값):
             if c.필수 and c.이름 in 줄.원본:   # 열 자체가 없으면 파일 문제로 이미 적었다
                 줄.문제.append(("빈칸", f"{조사(c.이름, '이', '가')} 비어 있습니다"))
         else:
             try:
                 줄.값[c.이름] = 값바꾸기(적힌값, c.종류)
+            except 값문제 as e:
+                줄.문제.append((c.종류, f"{c.이름}의 {e}: {적힌값}"))
             except ValueError:
                 줄.문제.append((c.종류, f"{조사(c.이름, '을', '를')} {'숫자로' if c.종류 == '숫자' else '날짜로'} 읽을 수 없습니다: {적힌값}"))
     for 왼, 기호, 오른, 결과 in 규.계산:
@@ -518,8 +580,11 @@ def 저장하기(폴더: Path, 파일들: list, 규: 규칙):
         뺀말 = [f"합계 행 {', '.join(str(n) for _, n in f.뺀행)}행을 뺐습니다"] if f.뺀행 else []
         if f.뺀행 and f.여러시트:
             뺀말 = ["합계 행을 뺐습니다: " + ", ".join(f"'{시트}' 시트 {n}행" for 시트, n in f.뺀행)]
+        if f.없음행:
+            뺀말.append("내역 없음 행을 뺐습니다: " + ", ".join(
+                f"'{시트}' 시트 {n}행" if len({t for t, _ in f.없음행}) > 1 or f.여러시트 else f"{n}행" for 시트, n in f.없음행))
         현황.append([f.제출처 or None, 규.제출처.get(f.제출처) or None, f.이름, 상태, f.읽은행, 통과수,
-                   f.읽은행 - 통과수, len(f.뺀행), " / ".join(([f.건너뜀] if f.건너뜀 else []) + f.문제 + f.시트문제 + f.알림 + 뺀말) or None])
+                   f.읽은행 - 통과수, len(f.뺀행) + len(f.없음행), " / ".join(([f.건너뜀] if f.건너뜀 else []) + f.문제 + f.시트문제 + f.알림 + 뺀말) or None])
         if 상태 != "완료":
             인사 = f"{규.제출처[f.제출처]} 님, " if 규.제출처.get(f.제출처) else ""
             전체 = [f"- {s}." for s in ([f.건너뜀] if f.건너뜀 else []) + f.문제 + f.시트문제]
@@ -549,7 +614,7 @@ def 저장하기(폴더: Path, 파일들: list, 규: 규칙):
     for 이름, 글 in 요청.items():
         줄기 = Path(이름).stem if 같은줄기[Path(이름).stem] == 1 else 이름
         (결과 / "요청문" / f"{줄기}.txt").write_text(글, encoding="utf-8")
-    return 결과, {"파일": len(파일들), "읽은 행": 읽은, "통과": len(통과), "확인 필요": len(확인),
+    return 결과, {"파일": len(파일들), "읽은 행": 읽은, "통과": len(통과), "확인 필요": len(확인), "내역 없음": sum(len(f.없음행) for f in 파일들),
                 "읽지 못한 파일": sum(bool(f.건너뜀) for f in 파일들), "미제출": len(미제출)}, 요청
 
 
