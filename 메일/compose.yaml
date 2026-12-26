@@ -1,0 +1,36 @@
+# 시험용이다. 모든 주소는 이 컴퓨터에서만 열리고, 계정과 비밀번호는 가짜 메일함 전용이다.
+name: excel-merge-mail
+services:
+  mail:
+    image: greenmail/standalone:2.1.8
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=manager:test-only@example.test
+    ports: ["127.0.0.1:3025:3025", "127.0.0.1:3143:3143"]
+  service:
+    build: {context: .., dockerfile: 메일/Dockerfile}
+    environment:
+      IMAP_HOST: mail
+      IMAP_PORT: "3143"
+      IMAP_USER: manager
+      IMAP_PASSWORD: test-only
+      MANAGER_ADDRESS: manager@example.test
+      WORK_DIR: /work
+      TZ: Asia/Seoul
+    volumes: ["./작업:/work"]
+    ports: ["127.0.0.1:8090:8090"]
+    depends_on: [mail]
+  n8n:
+    image: n8nio/n8n:2.42.6
+    environment:
+      TZ: Asia/Seoul
+      GENERIC_TIMEZONE: Asia/Seoul
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_SECURE_COOKIE: "false"
+    volumes: ["n8n:/home/node/.n8n", "./흐름:/flows:ro"]
+    ports: ["127.0.0.1:5680:5678"]
+    depends_on: [mail, service]
+volumes:
+  n8n:
