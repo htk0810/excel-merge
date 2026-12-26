@@ -2,7 +2,7 @@
 import csv
 import re
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -22,7 +22,7 @@ def 곳이름(파일, 시트):
 정답 = {(곳이름(r["파일"], r.get("시트")), int(r["행"]), r["종류"]) for r in 줄들}
 
 파일정답 = {(a, k) for a, n, k in 정답 if n == 0}
-전체확인 = {a for a, k in 파일정답 if k in ("파일", "시트")}   # 파일이나 시트 전체가 확인 대상이면 행 비율에서 뺀다
+전체확인 = {a for a, k in 파일정답 if k in ("파일", "시트", "겹침", "못 합친 시트")}   # 파일이나 시트 전체가 확인 대상이면 행 비율에서 뺀다
 행정답 = {x for x in 정답 if x[1] and x[0] not in 전체확인}
 
 찾음 = set()
@@ -36,6 +36,12 @@ for 곳, _, 파일, 상태, *_, 이유 in wb["제출 현황"].iter_rows(min_row=
 행찾음 = {x for x in 찾음 if x[0] not in {a for a, k in 파일찾음 if k in ("파일", "시트")} | 전체확인}
 
 통과행 = {(곳이름(r[-3], r[-2]), r[-1]) for r in wb["취합"].iter_rows(min_row=2, values_only=True)}
+통과곳, 확인곳 = {a for a, _ in 통과행}, defaultdict(set)
+for a, n, k in 찾음:
+    확인곳[a, n].add(k)
+for 곳 in {a for a, k in 파일정답 if k == "겹침"}:   # 모아 둔 시트와 겹치면 빈칸 등으로 비교하지 못한 행 말고는 모두 중복이어야 한다
+    if 곳 not in 통과곳 and any("중복" in 것 for (a, _), 것 in 확인곳.items() if a == 곳):
+        파일찾음.add((곳, "겹침"))
 채점행 = 통과행 | {(a, n) for a, n, _ in 행찾음}
 문제행 = {(a, n) for a, n, _ in 행정답}
 잘못잡음 = {(a, n) for a, n, _ in 행찾음} - 문제행
