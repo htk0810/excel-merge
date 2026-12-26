@@ -51,7 +51,7 @@ def 메일(이름, 내용=b"x", 보낸이="kim@example.test", 제목="[비품] �
 
 def 끝까지(서버):
     답 = 서버.취합()
-    for d in 답["drafts"]:
+    for d in 답["drafts"] + [x for t in 답["tasks"] for x in t["drafts"]]:
         서버.초안(d["id"])
     return 답
 
@@ -71,7 +71,7 @@ def test_접수하고_보낸사람에게_초안을_만든다(서버, tmp_path):
 def test_바뀐게_없으면_초안이_늘지_않고_고치면_요청이_사라진다(서버, tmp_path):
     서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [나쁜행])))
     끝까지(서버)
-    assert 끝까지(서버)["merged"] == [] and len(서버.함.초안들) == 2
+    assert 끝까지(서버)["tasks"] == [] and len(서버.함.초안들) == 2
     서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [좋은행])))
     끝까지(서버)
     assert [m["Subject"] for m in 서버.함.초안들[2:]] == ["[비품] 취합 결과"]
@@ -114,7 +114,7 @@ def test_작업폴더_밖에는_저장하지_않는다(서버, 이름):
 
 def test_초안이_실패하면_다음에_남은_것부터_넣고_두번_넣지_않는다(서버, tmp_path):
     서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [나쁜행])))
-    첫째, 둘째 = 서버.취합()["drafts"]
+    첫째, 둘째 = 서버.취합()["tasks"][0]["drafts"]
     서버.초안(첫째["id"])
     서버.함.고장 = True
     with pytest.raises(OSError):
@@ -138,11 +138,43 @@ def test_직접_넣은_파일과_놓친_메일은_요약에_적는다(서버, tm
     놓침["From"], 놓침["Subject"], 놓침["Message-ID"] = "park@example.test", "[비품] 나팀", "<놓침>"
     서버.함.받은 = [놓침]
     끝까지(서버)
-    요약, 알림 = 서버.함.초안들
+    요약, 알림 = sorted(서버.함.초안들, key=lambda m: "처리하지" in m["Subject"])
     assert "보낸 주소를 몰라" in 요약.get_body(("plain",)).get_content()
     assert 알림["Subject"] == "처리하지 못한 제출 메일 1통" and "park@example.test" in 알림.get_content()
     끝까지(서버)
     assert len(서버.함.초안들) == 2
+
+
+def test_보류하면_요청은_없고_다음에_다시_판단한다(서버, tmp_path):
+    서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [나쁜행])))
+    일 = 서버.취합()["tasks"][0]
+    assert (일["status"], 일["ratio"], 일["to_check"]) == ("ok", 100.0, 1)
+    ids = [d["id"] for d in 서버.보류({"task": "비품", "ratio": 100, "limit": 50})["drafts"]]
+    assert ids == ["비품/요약", "비품/보류"]
+    for i in ids:
+        서버.초안(i)
+    assert [d["id"] for d in 서버.취합()["tasks"][0]["drafts"]] == ["비품/요청/가팀.xlsx"]   # 기준을 올렸다면 여기서 나간다
+
+
+def test_미제출_알림은_때마다_한번이고_내면_멈춘다(서버, tmp_path):
+    마감 = s.dt.date(2026, 12, 28)
+    규칙쓰기(tmp_path / "비품", 제출처=[("가팀", "김담당", "ga@example.test", 마감), ("나팀", "", "", 마감), ("다팀", "", "da@example.test", None)])
+
+    def 돌림(날):
+        답 = 서버.미제출알림({"days_before": 1}, s.dt.date(2026, 12, 날))["drafts"]
+        for d in 답:
+            서버.초안(d["id"])
+        return len(답)
+    assert [돌림(d) for d in (26, 27, 27, 28, 29, 30)] == [0, 1, 0, 1, 1, 0]
+    assert {m["To"] for m in 서버.함.초안들} == {"ga@example.test"}
+    서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [좋은행])))
+    assert 돌림(31) == 0
+
+
+def test_알림은_담당자에게_한번만(서버):
+    d = {"key": "오류/1", "subject": "멈춤\n둘째 줄", "body": "이유"}
+    서버.초안(서버.알림(d)["drafts"][0]["id"])
+    assert 서버.알림(d)["drafts"] == [] and 서버.함.초안들[0]["To"] == "manager@example.test"
 
 
 def test_보내는_기능이_없다():

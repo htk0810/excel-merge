@@ -1,0 +1,386 @@
+{
+  "id": "excelReceive0001",
+  "name": "엑셀 취합 1. 메일 접수",
+  "nodes": [
+    {
+      "id": "설명",
+      "name": "설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -260
+      ],
+      "parameters": {
+        "content": "## 1. 받은 메일을 작업 폴더에 저장\n제목에 `[비품]`처럼 작업 이름이 있어야 제출 메일로 봅니다.\n같은 사람이 다시 보내면 새 파일로 바꾸고, 다른 사람의 파일은 덮어쓰지 않습니다.",
+        "width": 660,
+        "height": 170,
+        "color": 4
+      }
+    },
+    {
+      "id": "분기 설명",
+      "name": "분기 설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        660,
+        -260
+      ],
+      "parameters": {
+        "content": "## 결과별로 갈 곳이 다름\n**저장함** → 이력만 남김\n**엑셀 없음** → 다시 보내 달라는 초안\n**제출 메일 아님** → 답장하지 않고 끝",
+        "width": 560,
+        "height": 170,
+        "color": 7
+      }
+    },
+    {
+      "id": "새 메일 받기",
+      "name": "새 메일 받기",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "read",
+        "format": "resolved",
+        "dataPropertyAttachmentsPrefixName": "attachment_",
+        "options": {}
+      },
+      "credentials": {
+        "imap": {
+          "id": "excelImap0000001",
+          "name": "시험용 메일함"
+        }
+      }
+    },
+    {
+      "id": "첨부파일 정리",
+      "name": "첨부파일 정리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// 메일 한 통을 연결 서버가 받는 모양으로 바꾼다\nconst 결과 = [];\nfor (const [i, item] of $input.all().entries()) {\n  const attachments = [];\n  for (const [key, file] of Object.entries(item.binary ?? {})) {\n    const data = await this.helpers.getBinaryDataBuffer(i, key);\n    attachments.push({ name: file.fileName ?? '', data: data.toString('base64') });\n  }\n  결과.push({ json: {\n    message_id: item.json.messageId ?? '',\n    from: item.json.from?.value?.[0]?.address ?? '',\n    subject: item.json.subject ?? '',\n    attachments,\n  }, pairedItem: { item: i } });\n}\nreturn 결과;"
+      }
+    },
+    {
+      "id": "작업 폴더에 저장",
+      "name": "작업 폴더에 저장",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8090/receive",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "접수 이력표 준비",
+      "name": "접수 이력표 준비",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        -60
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "접수 이력",
+        "columns": {
+          "column": [
+            {
+              "name": "task",
+              "type": "string"
+            },
+            {
+              "name": "sender",
+              "type": "string"
+            },
+            {
+              "name": "files",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "접수 결과별로 나누기",
+      "name": "접수 결과별로 나누기",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        700,
+        140
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "={{ $json.status }}saved",
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "saved",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "저장함"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "={{ $json.status }}no_excel",
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "no_excel",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "엑셀 없음"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "={{ $json.status }}ignored",
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "ignored",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "제출 메일 아님"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "접수 이력 남기기",
+      "name": "접수 이력 남기기",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1000,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "접수 이력"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "task": "={{ $json.task }}",
+            "sender": "={{ $json.from }}",
+            "files": "={{ $json.files.join(', ') }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "task",
+              "displayName": "task",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "sender",
+              "displayName": "sender",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "files",
+              "displayName": "files",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "재요청 초안 저장",
+      "name": "재요청 초안 저장",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1000,
+        160
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "excelDraft000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "답장하지 않고 끝",
+      "name": "답장하지 않고 끝",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1000,
+        320
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "새 메일 받기": {
+      "main": [
+        [
+          {
+            "node": "첨부파일 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "첨부파일 정리": {
+      "main": [
+        [
+          {
+            "node": "작업 폴더에 저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "작업 폴더에 저장": {
+      "main": [
+        [
+          {
+            "node": "접수 이력표 준비",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "접수 결과별로 나누기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "접수 결과별로 나누기": {
+      "main": [
+        [
+          {
+            "node": "접수 이력 남기기",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "재요청 초안 저장",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "답장하지 않고 끝",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Seoul",
+    "errorWorkflow": "excelError000001"
+  }
+}

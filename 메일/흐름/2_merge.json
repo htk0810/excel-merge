@@ -1,0 +1,640 @@
+{
+  "id": "excelMerge000001",
+  "name": "엑셀 취합 2. 취합과 요청 초안",
+  "nodes": [
+    {
+      "id": "설명",
+      "name": "설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -340
+      ],
+      "parameters": {
+        "content": "## 2. 바뀐 작업만 취합\n평일 18시에 돌고, 급하면 주소를 불러 바로 돌립니다.\n지난 취합 뒤에 파일이나 규칙이 바뀐 작업만 처리하므로 여러 번 불러도 초안이 늘지 않습니다.",
+        "width": 660,
+        "height": 170,
+        "color": 4
+      }
+    },
+    {
+      "id": "보류 설명",
+      "name": "보류 설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1000,
+        300
+      ],
+      "parameters": {
+        "content": "## 확인할 행이 기준 이상이면 보류\n열 이름이나 계산식 하나만 틀려도 정상 행이 모두 오류가 됩니다. 이때 요청을 만들면 모든 부서에 잘못된 메일이 갈 수 있어, 담당자에게 규칙부터 보라고 알립니다.\n기준은 앞쪽 `기준값`에서 바꿉니다.",
+        "width": 620,
+        "height": 190,
+        "color": 3
+      }
+    },
+    {
+      "id": "평일 18시",
+      "name": "평일 18시",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 18 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "지금 취합",
+      "name": "지금 취합",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "merge",
+        "responseMode": "onReceived",
+        "options": {
+          "responseData": "시작했습니다. 결과는 임시보관함에서 확인해 주세요."
+        }
+      },
+      "webhookId": "excel-merge"
+    },
+    {
+      "id": "기준값",
+      "name": "기준값",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "hold_limit",
+              "name": "hold_limit",
+              "value": 50,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "바뀐 작업 취합",
+      "name": "바뀐 작업 취합",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8090/merge",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "취합 이력표 준비",
+      "name": "취합 이력표 준비",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        700,
+        -220
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "취합 이력",
+        "columns": {
+          "column": [
+            {
+              "name": "task",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "files",
+              "type": "number"
+            },
+            {
+              "name": "rows",
+              "type": "number"
+            },
+            {
+              "name": "passed",
+              "type": "number"
+            },
+            {
+              "name": "to_check",
+              "type": "number"
+            },
+            {
+              "name": "unread",
+              "type": "number"
+            },
+            {
+              "name": "missing",
+              "type": "number"
+            },
+            {
+              "name": "ratio",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "작업마다 나누기",
+      "name": "작업마다 나누기",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "tasks",
+        "options": {}
+      }
+    },
+    {
+      "id": "지난번에 못 넣은 초안 저장",
+      "name": "지난번에 못 넣은 초안 저장",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        700,
+        240
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "excelDraft000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "취합 이력 남기기",
+      "name": "취합 이력 남기기",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1040,
+        -160
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "취합 이력"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "task": "={{ $json.task }}",
+            "status": "={{ $json.status }}",
+            "files": "={{ $json.files }}",
+            "rows": "={{ $json.rows }}",
+            "passed": "={{ $json.passed }}",
+            "to_check": "={{ $json.to_check }}",
+            "unread": "={{ $json.unread }}",
+            "missing": "={{ $json.missing }}",
+            "ratio": "={{ $json.ratio }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "task",
+              "displayName": "task",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "files",
+              "displayName": "files",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "rows",
+              "displayName": "rows",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "passed",
+              "displayName": "passed",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "to_check",
+              "displayName": "to_check",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "unread",
+              "displayName": "unread",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "missing",
+              "displayName": "missing",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "ratio",
+              "displayName": "ratio",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "요청할지 보류할지",
+      "name": "요청할지 보류할지",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        1040,
+        60
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "={{ $json.status }}rule_error",
+                    "leftValue": "={{ $json.status }}",
+                    "rightValue": "rule_error",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "규칙 오류"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "={{ $json.ratio }}={{ $('기준값').first().json.hold_limit }}",
+                    "leftValue": "={{ $json.ratio }}",
+                    "rightValue": "={{ $('기준값').first().json.hold_limit }}",
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "보류"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "combinator": "and",
+                "conditions": [
+                  {
+                    "id": "={{ $json.ratio }}={{ $('기준값').first().json.hold_limit }}",
+                    "leftValue": "={{ $json.ratio }}",
+                    "rightValue": "={{ $('기준값').first().json.hold_limit }}",
+                    "operator": {
+                      "type": "number",
+                      "operation": "lt"
+                    }
+                  }
+                ]
+              },
+              "renameOutput": true,
+              "outputKey": "요청"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "규칙 오류 알림 저장",
+      "name": "규칙 오류 알림 저장",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1340,
+        -80
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "excelDraft000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "요청 대신 보류 알림",
+      "name": "요청 대신 보류 알림",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        80
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8090/hold",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ task: $json.task, ratio: $json.ratio, limit: $('기준값').first().json.hold_limit }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "보류 알림 저장",
+      "name": "보류 알림 저장",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1580,
+        80
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "excelDraft000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    },
+    {
+      "id": "요청과 요약 초안 저장",
+      "name": "요청과 요약 초안 저장",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1340,
+        230
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "excelDraft000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "평일 18시": {
+      "main": [
+        [
+          {
+            "node": "기준값",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "지금 취합": {
+      "main": [
+        [
+          {
+            "node": "기준값",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "기준값": {
+      "main": [
+        [
+          {
+            "node": "바뀐 작업 취합",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "바뀐 작업 취합": {
+      "main": [
+        [
+          {
+            "node": "취합 이력표 준비",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "작업마다 나누기",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "지난번에 못 넣은 초안 저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "작업마다 나누기": {
+      "main": [
+        [
+          {
+            "node": "취합 이력 남기기",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "요청할지 보류할지",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "요청할지 보류할지": {
+      "main": [
+        [
+          {
+            "node": "규칙 오류 알림 저장",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "요청 대신 보류 알림",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "요청과 요약 초안 저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "요청 대신 보류 알림": {
+      "main": [
+        [
+          {
+            "node": "보류 알림 저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Seoul",
+    "errorWorkflow": "excelError000001"
+  }
+}

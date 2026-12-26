@@ -1,0 +1,184 @@
+{
+  "id": "excelRemind00001",
+  "name": "엑셀 취합 3. 미제출 알림",
+  "nodes": [
+    {
+      "id": "설명",
+      "name": "설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -300
+      ],
+      "parameters": {
+        "content": "## 3. 아직 내지 않은 곳에 보낼 알림 초안\n`규칙.xlsx`의 제출처 시트에 이메일과 마감일을 적은 곳만 봅니다. 마감 전, 당일, 마감 뒤에 한 번씩, 많아야 세 번입니다.\n파일을 내면 다음부터 만들지 않습니다.",
+        "width": 900,
+        "height": 150,
+        "color": 4
+      }
+    },
+    {
+      "id": "평일 10시",
+      "name": "평일 10시",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * 1-5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "지금 확인",
+      "name": "지금 확인",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "remind",
+        "responseMode": "onReceived",
+        "options": {
+          "responseData": "시작했습니다. 결과는 임시보관함에서 확인해 주세요."
+        }
+      },
+      "webhookId": "excel-remind"
+    },
+    {
+      "id": "기준값",
+      "name": "기준값",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "days_before",
+              "name": "days_before",
+              "value": 1,
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "미제출한 곳 찾기",
+      "name": "미제출한 곳 찾기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8090/remind",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ days_before: $json.days_before }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "알림 초안 저장",
+      "name": "알림 초안 저장",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        680,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "excelDraft000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "평일 10시": {
+      "main": [
+        [
+          {
+            "node": "기준값",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "지금 확인": {
+      "main": [
+        [
+          {
+            "node": "기준값",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "기준값": {
+      "main": [
+        [
+          {
+            "node": "미제출한 곳 찾기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "미제출한 곳 찾기": {
+      "main": [
+        [
+          {
+            "node": "알림 초안 저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Seoul",
+    "errorWorkflow": "excelError000001"
+  }
+}

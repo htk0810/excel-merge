@@ -2,7 +2,10 @@
 
 n8n이 부르는 주소
     POST /receive  메일 한 통을 받는다        {message_id, from, subject, attachments: [{name, data}]}
-    POST /merge    바뀐 작업을 모두 취합한다   → {drafts: [{id}], ...}
+    POST /merge    바뀐 작업을 모두 취합한다   → {tasks: [{task, status, ratio, drafts}], drafts: [지난번에 못 넣은 것]}
+    POST /hold     한 작업의 요청 초안을 보류한다  {task, ratio, limit}
+    POST /remind   미제출 알림 초안을 준비한다  {days_before}
+    POST /notice   담당자에게 알릴 초안을 준비한다  {key, subject, body}
     POST /draft    초안 하나를 임시보관함에 넣는다  {id}
 사람이 보는 주소
     GET  /         메일함과 임시보관함
@@ -90,20 +93,20 @@ class 연결서버:
     def 받기(self, 메일: dict) -> dict:
         번호 = 메일.get("message_id") or hashlib.sha256(json.dumps(메일, sort_keys=True).encode()).hexdigest()
         if 번호 in self.기록["처리한메일"]:
-            return {"result": "이미 처리함", "drafts": []}
+            return {"status": "ignored", "result": "이미 처리함", "drafts": []}
         제목, 보낸이 = unicodedata.normalize("NFC", 메일.get("subject") or ""), (메일.get("from") or "").strip().lower()
         폴더들 = self.작업폴더들()
         작업 = next((t for t in re.findall(r"\[([^\[\]]+)\]", 제목) if t in 폴더들), None)
-        답 = {"result": "제출 메일이 아님", "drafts": []}
+        답 = {"status": "ignored", "result": "제출 메일이 아님", "drafts": []}
         if 작업:
             저장한것 = [self.파일저장(작업, 폴더들[작업], 보낸이, a["name"], base64.b64decode(a["data"]))
                      for a in 메일.get("attachments", []) if self.엑셀이름(a.get("name"))]
-            답 = {"result": "저장함", "task": 작업, "files": 저장한것, "drafts": []}
+            답 = {"status": "saved", "result": "저장함", "task": 작업, "from": 보낸이, "files": 저장한것, "drafts": []}
             if not 저장한것:
                 열쇠 = f"{작업}/첨부없음/{번호}"
                 self.초안대기(열쇠, 보낸이, f"[{작업}] 엑셀 파일을 다시 보내 주세요",
                           "보내 주신 메일에 엑셀 파일이 없어 접수하지 못했습니다.\n.xlsx 파일을 붙여 다시 보내 주세요.\n")
-                답 = {"result": "엑셀 첨부 없음", "task": 작업, "files": [], "drafts": [{"id": 열쇠}]}
+                답 = {"status": "no_excel", "result": "엑셀 첨부 없음", "task": 작업, "files": [], "drafts": [{"id": 열쇠}]}
         self.기록["처리한메일"].append(번호)
         self.기록저장()
         return 답
@@ -150,17 +153,71 @@ class 연결서버:
                 결과, 수, 요청, 파일들 = 취합기.취합(폴더)
             except 취합기.안내오류 as e:
                 self.초안대기(f"{작업}/요약", self.담당자주소, f"[{작업}] 취합하지 못했습니다", f"{e}\n")
-                한일.append({"task": 작업, "error": str(e)})
+                한일.append({"task": 작업, "status": "rule_error", "files": 0, "rows": 0, "passed": 0, "to_check": 0,
+                            "unread": 0, "missing": 0, "ratio": 0})
             else:
                 self.요청초안들(작업, 요청, 파일들, 결과, 수)
-                한일.append({"task": 작업, **수})
+                한일.append({"task": 작업, "status": "ok", "files": 수["파일"], "rows": 수["읽은 행"], "passed": 수["통과"],
+                            "to_check": 수["확인 필요"], "unread": 수["읽지 못한 파일"], "missing": 수["미제출"],
+                            "ratio": round(100 * 수["확인 필요"] / 수["읽은 행"], 1) if 수["읽은 행"] else 0})
             self.기록["취합한상태"][작업] = 지금
         if 놓친메일:
             self.초안대기("놓친메일", self.담당자주소, f"처리하지 못한 제출 메일 {len(놓친메일)}통",
                       "첨부파일을 저장하지 못한 메일입니다. n8n에서 실패한 실행을 다시 돌리거나, 파일을 받은파일 폴더에 직접 넣어 주세요.\n\n- "
                       + "\n- ".join(놓친메일) + "\n")
         self.기록저장()
-        return {"merged": 한일, "missed_mails": len(놓친메일), "drafts": [{"id": k} for k in self.기록["대기초안"]]}
+        for t in 한일:
+            t["drafts"] = self.대기목록(t["task"] + "/")
+        지금것 = tuple(t["task"] + "/" for t in 한일)
+        return {"tasks": 한일, "missed_mails": len(놓친메일),
+                "drafts": [d for d in self.대기목록() if not (지금것 and d["id"].startswith(지금것))]}
+
+    def 대기목록(self, 앞="") -> list:
+        return [{"id": k} for k in self.기록["대기초안"] if k.startswith(앞)]
+
+    def 보류(self, d: dict) -> dict:
+        """확인할 행이 너무 많으면 규칙이 틀렸을 수 있다. 요청 대신 담당자에게 먼저 알린다."""
+        작업 = d["task"]
+        for x in self.대기목록(f"{작업}/요청/"):
+            del self.기록["대기초안"][x["id"]]
+        self.기록["취합한상태"].pop(작업, None)   # 다음 실행 때 다시 판단한다
+        self.초안대기(f"{작업}/보류", self.담당자주소, f"[{작업}] 요청 초안을 보류했습니다",
+                  f"확인할 행이 {d['ratio']}%로 기준인 {d['limit']}% 이상이라 요청 초안을 만들지 않았습니다.\n"
+                  "규칙.xlsx의 열 이름, 종류, 계산식이 맞는지, 같은 곳에서 파일을 두 번 내지 않았는지 먼저 봐 주세요.\n"
+                  "둘 다 문제가 없고 실제로 틀린 행이 많다면 n8n의 '기준값' 노드에서 기준을 올리고 다시 취합하면 됩니다.\n")
+        self.기록저장()
+        return {"task": 작업, "drafts": self.대기목록(f"{작업}/")}
+
+    def 미제출알림(self, d: dict, 오늘=None) -> dict:
+        오늘, 만든것 = 오늘 or dt.date.today(), []
+        for 작업, 폴더 in self.작업폴더들().items():
+            try:
+                규 = 취합기.규칙읽기(폴더 / "규칙.xlsx")
+            except 취합기.안내오류:
+                continue   # 규칙 문제는 취합할 때 알린다
+            (폴더 / "받은파일").mkdir(exist_ok=True)
+            파일들 = [취합기.파일결과(unicodedata.normalize("NFC", f.name)) for f in 취합기.받은파일목록(폴더 / "받은파일")]
+            취합기.제출처찾기(파일들, 규)
+            낸곳 = {f.제출처 for f in 파일들}
+            for 곳, (주소, 마감) in 규.연락.items():
+                열쇠 = f"{작업}/미제출/{곳}"
+                if 곳 in 낸곳:
+                    self.기록["대기초안"].pop(열쇠, None)
+                    self.기록["넣은초안"].pop(열쇠, None)
+                elif 주소 and 마감 and (마감 - 오늘).days <= d["days_before"]:
+                    때 = "까지입니다" if 마감 > 오늘 else "로 오늘까지입니다" if 마감 == 오늘 else "로 지났습니다"
+                    인사 = f"{규.제출처[곳]} 님, " if 규.제출처[곳] else ""
+                    self.초안대기(열쇠, 주소, f"[{작업}] {곳} 파일을 기다리고 있습니다",
+                              f"{인사}{곳}의 {작업} 파일을 아직 받지 못했습니다.\n마감일은 {마감}{때}.\n"
+                              f"메일 제목에 [{작업}]을 넣고, 파일 이름에 '{곳}'을 넣어 보내 주세요.\n")
+                    만든것 += [x for x in self.대기목록(열쇠) if x["id"] == 열쇠]
+        self.기록저장()
+        return {"drafts": 만든것}
+
+    def 알림(self, d: dict) -> dict:
+        self.초안대기(d["key"], self.담당자주소, re.sub(r"\s+", " ", d["subject"]), d["body"])
+        self.기록저장()
+        return {"drafts": [x for x in self.대기목록(d["key"]) if x["id"] == d["key"]]}
 
     def 요청초안들(self, 작업, 요청, 파일들, 결과: Path, 수):
         보낸사람, 주소모름, 지난것 = self.기록["보낸사람"].get(작업, {}), [], []
@@ -253,7 +310,8 @@ def 처리기(서버: 연결서버):
 
         def do_POST(self):
             길이 = int(self.headers.get("Content-Length") or 0)
-            할일 = {"/receive": 서버.받기, "/merge": lambda _: 서버.취합(), "/draft": lambda d: 서버.초안(d["id"])}.get(self.path)
+            할일 = {"/receive": 서버.받기, "/merge": lambda _: 서버.취합(), "/draft": lambda d: 서버.초안(d["id"]),
+                   "/hold": 서버.보류, "/remind": 서버.미제출알림, "/notice": 서버.알림}.get(self.path)
             if not 할일 or 길이 > 최대크기:
                 return self.답하기(413 if 할일 else 404, b"{}", "application/json")
             try:

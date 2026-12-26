@@ -1,0 +1,101 @@
+{
+  "id": "excelDraft000001",
+  "name": "엑셀 취합 공통. 초안 저장",
+  "nodes": [
+    {
+      "id": "설명",
+      "name": "설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -200
+      ],
+      "parameters": {
+        "content": "## 초안을 임시보관함에 넣는 곳은 여기 하나\n다른 흐름이 모두 이 흐름을 부릅니다. 실패하면 세 번까지 다시 하고, 이미 넣은 초안은 연결 서버가 걸러 냅니다.\n**메일을 보내는 노드는 없습니다.**",
+        "width": 700,
+        "height": 150,
+        "color": 4
+      }
+    },
+    {
+      "id": "다른 흐름이 부름",
+      "name": "다른 흐름이 부름",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "초안마다 나누기",
+      "name": "초안마다 나누기",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "fieldToSplitOut": "drafts",
+        "options": {}
+      }
+    },
+    {
+      "id": "임시보관함에 넣기",
+      "name": "임시보관함에 넣기",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8090/draft",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id }) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "다른 흐름이 부름": {
+      "main": [
+        [
+          {
+            "node": "초안마다 나누기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "초안마다 나누기": {
+      "main": [
+        [
+          {
+            "node": "임시보관함에 넣기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Seoul"
+  }
+}

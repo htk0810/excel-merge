@@ -47,6 +47,7 @@ class 규칙:
     계산: list = field(default_factory=list)     # (왼쪽 열, 기호, 오른쪽 열이나 숫자, 결과 열)
     중복: list = field(default_factory=list)     # [열 이름, ...]의 목록
     제출처: dict = field(default_factory=dict)   # 제출처 → 담당자
+    연락: dict = field(default_factory=dict)     # 제출처 → (이메일, 마감일). 미제출 알림에만 쓴다
 
 
 @dataclass
@@ -143,14 +144,20 @@ def 규칙읽기(경로: Path) -> 규칙:
         이름들 = 쉼표나누기(칸들)
         잘못 += [f"'중복' 시트 A{n}: '{v}'은(는) '열' 시트에 없는 이름입니다." for v in 이름들 if v not in 종류표]
         중복.append(이름들)
-    제출처 = {}
-    for n, (곳, 담당) in 줄들("제출처", 2):
+    제출처, 연락 = {}, {}
+    for n, (곳, 담당, 이메일, 마감) in 줄들("제출처", 4):
         if 빈값(곳) or 정리(곳) in map(정리, 제출처):
             잘못.append(f"'제출처' 시트 A{n}: 제출처가 비었거나 두 번 나옵니다.")
         제출처[str(곳)] = str(담당 or "")
+        if not 빈값(이메일) and not re.fullmatch(r"[^@\s]+@[^@\s]+", str(이메일)):
+            잘못.append(f"'제출처' 시트 C{n}: 이메일 주소가 아닙니다.")
+        try:
+            연락[str(곳)] = (str(이메일 or ""), None if 빈값(마감) else 값바꾸기(마감, "날짜"))
+        except ValueError:
+            잘못.append(f"'제출처' 시트 D{n}: 마감일을 날짜로 읽을 수 없습니다.")
     if 잘못:
         raise 안내오류("규칙 파일에서 고칠 곳이 있어 취합을 시작하지 않았습니다.\n- " + "\n- ".join(잘못))
-    return 규칙(열, 별칭, 계산, 중복, 제출처)
+    return 규칙(열, 별칭, 계산, 중복, 제출처, 연락)
 
 
 # ── 파일 읽기 ──────────────────────────────────────────────
@@ -176,7 +183,7 @@ def 초안만들기(양식: Path, 폴더: Path):
         ("열", ["열 이름", "같은 뜻의 이름", "종류", "필수"], [[v, None, "글자", None] for v in 이름들]),
         ("계산", ["왼쪽 열", "기호", "오른쪽", "결과 열"], []),
         ("중복", ["함께 비교할 열"], []),
-        ("제출처", ["제출처", "담당자"], []),
+        ("제출처", ["제출처", "담당자", "이메일", "마감일"], []),
     ):
         시트쓰기(wb[시트] if 시트 in wb.sheetnames else wb.create_sheet(시트), 제목, 줄들)
         for j in range(1, len(제목) + 1):

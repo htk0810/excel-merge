@@ -1,0 +1,136 @@
+{
+  "id": "excelError000001",
+  "name": "엑셀 취합 5. 오류 알림",
+  "nodes": [
+    {
+      "id": "설명",
+      "name": "설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -220
+      ],
+      "parameters": {
+        "content": "## 5. 다른 흐름이 멈추면 담당자에게 알림\n1~4번의 설정에 오류 흐름으로 연결되어 있습니다. 연결 서버가 잠깐 꺼진 경우가 많아 30초 기다렸다가 알립니다.\n더 오래 꺼져 있으면 알림도 만들 수 없습니다. 그때 놓친 메일은 다음 취합 때 따로 알립니다.",
+        "width": 900,
+        "height": 170,
+        "color": 3
+      }
+    },
+    {
+      "id": "흐름이 실패함",
+      "name": "흐름이 실패함",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "30초 기다리기",
+      "name": "30초 기다리기",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "webhookId": "excel-error-wait"
+    },
+    {
+      "id": "오류 초안 준비",
+      "name": "오류 초안 준비",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8090/notice",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  key: `오류/${$('흐름이 실패함').first().json.execution?.id ?? $now.toISO()}`,\n  subject: `[자동화 오류] ${$('흐름이 실패함').first().json.workflow.name}`,\n  body: `멈춘 단계: ${$('흐름이 실패함').first().json.execution?.lastNodeExecuted ?? '시작할 때'}\\n이유: ${$('흐름이 실패함').first().json.execution?.error?.message ?? $('흐름이 실패함').first().json.trigger?.error?.message ?? '알 수 없음'}\\n\\nn8n의 Executions에서 실패한 실행을 열어 원인을 고친 뒤 다시 실행해 주세요.\\n`\n}) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "오류 초안 저장",
+      "name": "오류 초안 저장",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "excelDraft000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "흐름이 실패함": {
+      "main": [
+        [
+          {
+            "node": "30초 기다리기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "30초 기다리기": {
+      "main": [
+        [
+          {
+            "node": "오류 초안 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "오류 초안 준비": {
+      "main": [
+        [
+          {
+            "node": "오류 초안 저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Seoul"
+  }
+}

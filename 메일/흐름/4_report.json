@@ -1,0 +1,251 @@
+{
+  "id": "excelReport00001",
+  "name": "엑셀 취합 4. 주간 보고",
+  "nodes": [
+    {
+      "id": "설명",
+      "name": "설명",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -300
+      ],
+      "parameters": {
+        "content": "## 4. 최근 7일의 이력을 담당자에게\n`취합 이력` 표에 쌓인 건수로 만듭니다. 확인할 행이 처음보다 얼마나 줄었는지 작업별로 보여 줍니다.\n취합한 기록이 없는 주에는 만들지 않습니다.",
+        "width": 900,
+        "height": 150,
+        "color": 4
+      }
+    },
+    {
+      "id": "금요일 17시",
+      "name": "금요일 17시",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -80
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 17 * * 5"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "지금 보고",
+      "name": "지금 보고",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        100
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "report",
+        "responseMode": "onReceived",
+        "options": {
+          "responseData": "시작했습니다. 결과는 임시보관함에서 확인해 주세요."
+        }
+      },
+      "webhookId": "excel-report"
+    },
+    {
+      "id": "취합 이력 읽기",
+      "name": "취합 이력 읽기",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        220,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "취합 이력"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true
+    },
+    {
+      "id": "최근 7일만",
+      "name": "최근 7일만",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "={{ $json.createdAt }}={{ $now.minus({ days: 7 }).toISO() }}",
+              "leftValue": "={{ $json.createdAt }}",
+              "rightValue": "={{ $now.minus({ days: 7 }).toISO() }}",
+              "operator": {
+                "type": "dateTime",
+                "operation": "after"
+              }
+            }
+          ]
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "작업별로 정리",
+      "name": "작업별로 정리",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// 같은 작업을 여러 번 취합하면 같은 행이 겹쳐 세어진다. 그래서 더하지 않고 작업마다 마지막 상태를 쓴다\nconst 작업들 = new Map();\nfor (const { json } of $input.all().sort((a, b) => new Date(a.json.createdAt) - new Date(b.json.createdAt))) {\n  const 앞 = 작업들.get(json.task);\n  작업들.set(json.task, { 처음: 앞?.처음 ?? json, 마지막: json, 횟수: (앞?.횟수 ?? 0) + 1 });\n}\nconst 줄들 = [...작업들].map(([이름, { 처음, 마지막, 횟수 }]) => 마지막.status === 'rule_error'\n  ? `[${이름}] 규칙 파일에 고칠 곳이 있어 취합이 멈춰 있습니다.`\n  : `[${이름}] ${횟수}번 취합했습니다. 통과 ${마지막.passed}행, 확인할 행 ${처음.to_check} → ${마지막.to_check}행, 미제출 ${마지막.missing}곳`);\nconst 오늘 = $now.toFormat('yyyy-MM-dd');\nreturn [{ json: { key: `주간보고/${오늘}`, subject: `엑셀 취합 주간 보고 (${오늘})`, body: `최근 7일 동안 취합한 작업입니다.\\n\\n${줄들.join('\\n')}\\n` } }];"
+      }
+    },
+    {
+      "id": "보고 초안 준비",
+      "name": "보고 초안 준비",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://service:8090/notice",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "보고 초안 저장",
+      "name": "보고 초안 저장",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        0
+      ],
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "excelDraft000001"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {},
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      }
+    }
+  ],
+  "connections": {
+    "금요일 17시": {
+      "main": [
+        [
+          {
+            "node": "취합 이력 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "지금 보고": {
+      "main": [
+        [
+          {
+            "node": "취합 이력 읽기",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "취합 이력 읽기": {
+      "main": [
+        [
+          {
+            "node": "최근 7일만",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "최근 7일만": {
+      "main": [
+        [
+          {
+            "node": "작업별로 정리",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "작업별로 정리": {
+      "main": [
+        [
+          {
+            "node": "보고 초안 준비",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "보고 초안 준비": {
+      "main": [
+        [
+          {
+            "node": "보고 초안 저장",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Asia/Seoul",
+    "errorWorkflow": "excelError000001"
+  }
+}
