@@ -222,3 +222,10 @@ def test_보내는_기능이_없다():
     for f in (뿌리 / "메일" / "흐름").glob("*.json"):
         노드들 = [n["type"].lower() for w in [json.loads(f.read_text(encoding="utf-8"))] for n in (w["nodes"] if isinstance(w, dict) else [])]
         assert not any("send" in t or "gmail" in t for t in 노드들)
+
+
+def test_내역_없음만_있는_파일은_요청_없이_끝난다(서버, tmp_path):
+    서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [["홍가상", "집행내역 없음", None, None, None, None]])))
+    일, = 끝까지(서버)["tasks"]
+    assert (일["status"], 일["rows"], 일["to_check"], 일["ratio"]) == ("ok", 0, 0, 0)
+    assert [m["To"] for m in 서버.함.초안들] == ["manager@example.test"]
