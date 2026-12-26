@@ -319,6 +319,75 @@ def test_초안을_고쳐_바로_취합하고_덮어쓰지_않는다(tmp_path, c
     assert (새 / "규칙.xlsx").read_bytes() == 전
 
 
+def test_초안은_제목이_가장_많은_시트로_만들고_다른_이름은_따로_적는다(폴더, tmp_path, capsys):
+    시트들쓰기(폴더, "양식.xlsx", {"작성 안내": [["이렇게 적습니다"]], "코드": [["코드", "뜻"], ["A", "가"]], "빈 시트": [],
+                             "1반": [["1반 명단"], 제목], "2반": [["성명", "수 량", "뜻"], ["홍", 1, "x"]]})
+    assert m.main(["초안", str(폴더 / "받은파일" / "양식.xlsx"), str(tmp_path / "새")]) == 0
+    assert "'1반' 시트의 2번째 줄" in capsys.readouterr().out
+    wb = load_workbook(tmp_path / "새" / "규칙.xlsx")
+    assert [c.value for c in wb["열"]["A"]][1:] == 제목 and not any(c.value for c in wb["열"]["B"][1:])
+    assert list(wb["다른 이름"].iter_rows(min_row=2, values_only=True)) == [("코드", "코드"), ("뜻", "코드, 2반"), ("성명", "2반")]
+    파일쓰기(tmp_path / "새", "a.xlsx", [좋은행])
+    assert len(돌리기(tmp_path / "새")[1]) == 1   # '다른 이름' 시트가 있어도 취합된다
+
+
+def test_제목_줄이_없는_양식은_본_시트를_알리고_폴더를_남기지_않는다(폴더, tmp_path, capsys):
+    시트들쓰기(폴더, "양식.xlsx", {"안내": [["설명"]], "빈 시트": []})
+    assert m.main(["초안", str(폴더 / "받은파일" / "양식.xlsx"), str(tmp_path / "새")]) == 1
+    assert "안내, 빈 시트" in capsys.readouterr().out and not (tmp_path / "새").exists()
+
+
+@pytest.fixture
+def 창(monkeypatch):
+    """답을 차례로 넣고, 열린 파일과 폴더를 기록한다."""
+    연것 = []
+    monkeypatch.setattr(m, "열기", lambda p: 연것.append(p.name))
+
+    def 넣기(*답들):
+        답 = iter(답들)
+        monkeypatch.setattr("builtins.input", lambda _="": next(답))
+        return 연것
+    return 넣기
+
+
+def test_새_소재는_잘못_넣으면_다시_묻고_내작업에_만든다(폴더, tmp_path, 창, capsys):
+    파일쓰기(폴더, "비품 신청 (1).xlsx", [좋은행])
+    경로 = 폴더 / "받은파일" / "비품 신청 (1).xlsx"
+    전 = 경로.read_bytes()
+    (tmp_path / "메모.txt").write_text("x")
+    (폴더 / "받은파일" / "깨짐.xlsx").write_text("x")
+    바탕 = tmp_path / "내작업"
+    (바탕 / "있음").mkdir(parents=True)
+    연것 = 창("/없는/파일.xlsx", str(tmp_path / "메모.txt"), str(폴더 / "받은파일" / "깨짐.xlsx"),
+            str(경로).replace(" ", "\\ ").replace("(", "\\(").replace(")", "\\)") + " ",
+            "가/나", ".숨김", "있 음", "비품신청")
+    m.새소재(바탕)
+    글 = capsys.readouterr().out
+    assert all(말 in 글 for 말 in ("찾지 못했습니다", ".xlsx 파일이 아닙니다", "열 수 없습니다", "쓸 수 없고", "이미 있습니다", "다음에 할 일"))
+    assert sorted(p.name for p in 바탕.iterdir()) == sorted(["있음", "비품신청"])
+    assert 연것 == ["받은파일", "규칙.xlsx"] and not list((바탕 / "비품신청" / "받은파일").iterdir()) and 경로.read_bytes() == 전
+
+
+@pytest.mark.parametrize("이름까지", [False, True])
+def test_그냥_엔터를_누르면_만들지_않는다(폴더, tmp_path, 창, 이름까지):
+    파일쓰기(폴더, "a.xlsx", [좋은행])
+    창(*([str(폴더 / "받은파일" / "a.xlsx")] if 이름까지 else []), "")
+    m.새소재(tmp_path / "내작업")
+    assert not (tmp_path / "내작업").exists()
+
+
+@pytest.mark.parametrize("꼴", ["{}", "'{}'", '"{}"', "  {}  "])
+def test_끌어다_놓은_경로(tmp_path, 꼴):
+    경로 = tmp_path / "가 나.xlsx"
+    경로.write_text("x")
+    assert m.끌어온경로(꼴.format(경로)) == 경로
+
+
+def test_윈도우에서_끌어다_놓은_경로(tmp_path, monkeypatch):
+    monkeypatch.setattr(m.sys, "platform", "win32")
+    assert str(m.끌어온경로('"C:\\자료 1\\가.xlsx"')) == "C:\\자료 1\\가.xlsx"
+
+
 def test_빈폴더와_없는규칙은_안내만_한다(폴더, tmp_path, capsys):
     assert m.main(["실행", str(폴더)]) == 1 and m.main(["실행", str(tmp_path)]) == 1
     assert "비어 있습니다" in capsys.readouterr().out

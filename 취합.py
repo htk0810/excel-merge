@@ -2,13 +2,14 @@
 
     python 취합.py 초안 양식.xlsx 작업폴더    규칙.xlsx 초안을 만든다
     python 취합.py 실행 작업폴더              받은파일 폴더의 엑셀을 취합한다
-    python 취합.py                            작업 폴더를 번호로 골라 취합한다
+    python 취합.py                            작업 폴더를 번호로 골라 취합하거나 새 소재를 추가한다
 
 읽는 순서: 규칙읽기 → 파일읽기 → 검사하기 → 저장하기. 자세한 동작은 docs/spec-엑셀취합.md에 있다.
 """
 import datetime as dt
 import os
 import re
+import shlex
 import subprocess
 import sys
 import unicodedata
@@ -185,17 +186,37 @@ def 초안만들기(양식: Path, 폴더: Path):
     규칙경로 = 폴더 / "규칙.xlsx"
     if 규칙경로.exists():
         raise 안내오류(f"{규칙경로}가 이미 있어 덮어쓰지 않았습니다. 새로 만들려면 먼저 다른 곳으로 옮겨 주세요.")
-    try:
-        ws = load_workbook(양식, data_only=True).worksheets[0]
-    except Exception:
-        raise 안내오류(f"{양식}을(를) 열 수 없습니다. .xlsx 파일이 맞는지 확인해 주세요.")
-    for n, 줄 in enumerate(ws.iter_rows(max_row=제목줄_찾을_범위, values_only=True), 1):
-        이름들 = list(dict.fromkeys(" ".join(str(v).split()) for v in 줄 if not 빈값(v)))
-        if len(이름들) >= 2:
-            break
-    else:
-        raise 안내오류(f"{양식}의 앞 {제목줄_찾을_범위}줄에서 제목 줄을 찾지 못했습니다.")
+    초안저장(양식제목(양식), 폴더)
 
+
+def 양식제목(양식: Path):
+    """(기준 시트, 줄 번호, 열 이름들, [(다른 이름, 시트들)])을 돌려준다. 같은 뜻인지는 짐작하지 않는다."""
+    try:
+        시트들 = load_workbook(양식, data_only=True).worksheets
+    except Exception:
+        raise 안내오류(f"{양식}을(를) 열 수 없습니다. 암호가 없는 .xlsx 파일이 맞는지 확인해 주세요.")
+    후보 = []
+    for ws in 시트들:
+        for n, 줄 in enumerate(ws.iter_rows(max_row=제목줄_찾을_범위, values_only=True), 1):
+            이름들 = list(dict.fromkeys(" ".join(str(v).split()) for v in 줄 if not 빈값(v)))
+            if len(이름들) >= 2:
+                후보.append((ws.title, n, 이름들))
+                break
+    if not 후보:
+        raise 안내오류(f"{양식.name}의 시트({', '.join(ws.title for ws in 시트들)}) 앞 {제목줄_찾을_범위}줄에서 제목 줄을 찾지 못했습니다. "
+                   "열 이름이 두 칸 이상 적힌 줄이 있어야 합니다.")
+    기준, 줄번호, 이름들 = max(후보, key=lambda x: len(x[2]))   # 같으면 앞의 시트
+    있는것, 다른 = {정리(v) for v in 이름들}, {}
+    for 시트, _, 것들 in 후보:
+        for v in 것들:
+            if 정리(v) not in 있는것:
+                다른.setdefault(정리(v), (v, []))[1].append(시트)
+    return 기준, 줄번호, 이름들, list(다른.values())
+
+
+def 초안저장(제목, 폴더: Path):
+    기준, 줄번호, 이름들, 다른이름 = 제목
+    규칙경로 = 폴더 / "규칙.xlsx"
     wb = Workbook()
     wb.active.title = "열"
     for 시트, 제목, 줄들 in (
@@ -203,6 +224,7 @@ def 초안만들기(양식: Path, 폴더: Path):
         ("계산", ["왼쪽 열", "기호", "오른쪽", "결과 열"], []),
         ("중복", ["함께 비교할 열"], []),
         ("제출처", ["제출처", "담당자", "이메일", "마감일"], []),
+        *([("다른 이름", ["다른 시트에서 찾은 이름", "시트"], [[v, ", ".join(곳들)] for v, 곳들 in 다른이름])] if 다른이름 else []),
     ):
         시트쓰기(wb[시트] if 시트 in wb.sheetnames else wb.create_sheet(시트), 제목, 줄들)
         for j in range(1, len(제목) + 1):
@@ -213,7 +235,9 @@ def 초안만들기(양식: Path, 폴더: Path):
         wb[시트].add_data_validation(목록)
     (폴더 / "받은파일").mkdir(parents=True, exist_ok=True)
     wb.save(규칙경로)
-    print(f"{n}번째 줄을 제목 줄로 읽었습니다: {', '.join(이름들)}")
+    print(f"'{기준}' 시트의 {줄번호}번째 줄을 제목 줄로 읽었습니다: {', '.join(이름들)}")
+    if 다른이름:
+        print(f"다른 시트에서 찾은 이름 {len(다른이름)}개를 '다른 이름' 시트에 적었습니다. 뜻이 같으면 '열' 시트의 '같은 뜻의 이름'에 옮겨 주세요.")
     print(f"{규칙경로}를 만들었습니다. 열어서 종류와 필수 항목을 고친 뒤, 취합할 파일을 {폴더 / '받은파일'}에 넣어 주세요.")
 
 
@@ -555,22 +579,78 @@ def 실행(폴더: Path) -> Path:
     return 결과
 
 
+def 열기(경로: Path):
+    if sys.platform == "win32":
+        os.startfile(경로)
+    else:
+        subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(경로)], check=False)
+
+
+def 끌어온경로(글: str) -> Path:
+    """창에 끌어다 놓으면 맥은 빈칸 앞에 \\를, 윈도우는 앞뒤에 따옴표를 붙인다."""
+    글 = 글.strip()
+    if not Path(글).expanduser().is_file():
+        if sys.platform == "win32":
+            글 = 글.strip('"')
+        else:
+            try:
+                글 = " ".join(shlex.split(글))
+            except ValueError:   # 짝이 안 맞는 따옴표
+                pass
+    return Path(글).expanduser()
+
+
+def 새소재(바탕: Path):
+    while True:
+        글 = input("취합할 엑셀 파일 하나를 이 창으로 끌어다 놓고 엔터를 누르세요(그냥 엔터를 누르면 끝냅니다): ")
+        if not 글.strip():
+            return print("만들지 않고 끝냅니다.")
+        양식 = 끌어온경로(글)
+        try:
+            if not 양식.is_file():
+                raise 안내오류(f"파일을 찾지 못했습니다: {양식}")
+            if 양식.suffix.lower() != ".xlsx":
+                raise 안내오류(f"{양식.name}은(는) .xlsx 파일이 아닙니다. 엑셀에서 '다른 이름으로 저장'을 눌러 .xlsx로 바꿔 주세요.")
+            제목 = 양식제목(양식)
+            break
+        except 안내오류 as e:
+            print(f"{e}\n")
+    while True:
+        이름 = unicodedata.normalize("NFC", input("소재 이름을 적어 주세요. 예: 비품신청 (그냥 엔터를 누르면 끝냅니다): ")).strip()
+        if not 이름:
+            return print("만들지 않고 끝냅니다.")
+        있는것 = {정리(p.name).casefold() for p in 바탕.iterdir()} if 바탕.is_dir() else set()
+        if 이름.startswith(".") or re.search(r'[/\\:*?"<>|\x00-\x1f]', 이름):
+            print('이름에 / \\ : * ? " < > | 는 쓸 수 없고, 점으로 시작할 수 없습니다.\n')
+        elif 정리(이름).casefold() in 있는것:
+            print(f"'{이름}'은(는) 이미 있습니다. 다른 이름을 적어 주세요.\n")
+        else:
+            break
+    폴더 = 바탕 / 이름
+    print()
+    초안저장(제목, 폴더)
+    print("""
+다음에 할 일
+  1. 열린 규칙.xlsx의 '열' 시트에서 종류(글자, 숫자, 날짜)와 필수를 고르고 저장합니다.
+  2. 열린 받은파일 폴더에 취합할 엑셀을 모두 넣습니다.
+  3. 취합하기를 다시 더블클릭하고 이 소재의 번호를 고릅니다.""")
+    열기(폴더 / "받은파일")
+    열기(폴더 / "규칙.xlsx")
+
+
 def 골라서실행():
     여기 = Path(__file__).resolve().parent
     폴더들 = sorted({p.parent for 꼴 in ("*/규칙.xlsx", "*/*/규칙.xlsx") for p in 여기.glob(꼴)})
-    if not 폴더들:
-        raise 안내오류("규칙.xlsx가 있는 작업 폴더가 없습니다. README의 '새 소재 추가하기'를 봐 주세요.")
     print("취합할 작업 폴더의 번호를 입력해 주세요.")
+    print("  0. 새 소재 추가하기")
     for i, p in enumerate(폴더들, 1):
         print(f"  {i}. {p.relative_to(여기)}")
     답 = input("번호: ").strip()
+    if 답 == "0":
+        return 새소재(여기 / "내작업")
     if not (답.isdecimal() and 1 <= int(답) <= len(폴더들)):
         raise 안내오류("목록에 있는 번호가 아닙니다.")
-    결과 = 실행(폴더들[int(답) - 1])
-    if sys.platform == "win32":
-        os.startfile(결과)
-    else:
-        subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(결과)], check=False)
+    열기(실행(폴더들[int(답) - 1]))
 
 
 def main(인자: list) -> int:
