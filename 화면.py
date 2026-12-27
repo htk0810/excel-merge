@@ -3,7 +3,7 @@
     python 화면.py
 
 파일을 놓으면 맞는 취합을 찾고(맞는취합), 처음 보는 양식이면 검사 내용을 제안하고(제안하기),
-물어볼 것을 하나씩 묻고(질문들), 답이 모이면 규칙과 파일을 저장해 취합한다(확정).
+물어볼 것을 묻고(질문들), 답이 모이면 규칙과 파일을 저장해 취합한다(확정).
 합치고 검사하는 일은 모두 취합.py가 한다. 자세한 동작은 docs/spec-쉬운화면.md에 있다.
 """
 import contextlib
@@ -12,6 +12,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import math
 import re
 import secrets
 import shutil
@@ -180,6 +181,12 @@ def 공통이름(이름들: list) -> str:
     return " ".join(w for w in 낱말[0] if not w.isdecimal() and all(w in 것 for 것 in 낱말[1:]))
 
 
+def 곳이름들(이름들: list) -> dict:
+    """'비품_총무팀'과 '비품_영업팀'이면 '총무팀', '영업팀'처럼 서로 다른 부분만 남긴다."""
+    공통 = set.intersection(*(set(낱말들(n)) for n in 이름들)) if len(이름들) > 1 else set()
+    return {n: " ".join(w for w in 낱말들(n) if w not in 공통) or Path(n).stem for n in 이름들}
+
+
 def 제안하기(책들: dict, 제목줄=None) -> dict:
     후보 = [(이름, ws, 찾음) for 이름, (값책, _) in 책들.items() for ws in 값책.worksheets
           if not 예시시트(ws.title) and (찾음 := 제목줄찾기(ws))]
@@ -200,19 +207,56 @@ def 제안하기(책들: dict, 제목줄=None) -> dict:
     # 칸 이름을 다르게 적은 파일의 행은 그 칸을 셀 때 뺀다
     칸값 = {c: [줄[c] for 줄 in 행들 if c in 줄] for c in 이름들}
     채움 = {c: bool(값들) and sum(not 빈값(v) for v in 값들) >= len(값들) * 0.9 for c, 값들 in 칸값.items()}
-    겹침 = next((c for c, 값들 in 칸값.items() if 종류표[c] == "글자" and len(값들) >= max(3, len(행들) / 2) and "," not in c
-               and not any(map(빈값, 값들)) and len({정리(v).casefold() for v in 값들}) == len(값들)), None)
     숫자 = 숫자행들(행들, 종류표)
     return {
         "이름": 공통이름(list(책들)), "행수": len(행들), "파일": 파일, "시트": ws.title, "제목줄": 번호,
         "막힘": f"제목 줄에 병합된 칸이 있어({', '.join(막힘[:3])}) 읽지 못합니다. 병합을 풀거나 다른 줄을 골라 주세요." if 막힘 else "",
         "열": [{"이름": c, "종류": 종류표[c], "필수": 채움[c]} for c in 이름들],
         "계산": 계산보기(숫자, 계산찾기(숫자, [c for c in 이름들 if 종류표[c] == "숫자"]), True),
-        "겹침": [겹침] if 겹침 else [], "겹침근거": f"{len(칸값[겹침]):,}행의 값이 모두 다릅니다" if 겹침 else "",
         "보기": [[보기(줄.get(c)) for c in 이름들] for 줄 in 행들[:3]],
         "앞줄": [{"번호": n, "값": [보기(v) for v in 줄 if not 빈값(v)][:8]}
                for n, 줄 in enumerate(ws.iter_rows(max_row=10, values_only=True), 1)],
     }
+
+
+def 겹친행(행들: list, 칸들) -> list:
+    """칸들의 값이 모두 같은 행 번호 묶음"""
+    묶음 = defaultdict(list)
+    for i, 줄 in enumerate(행들):
+        if all(값 := tuple(줄.get(c) for c in 칸들)):
+            묶음[값].append(i)
+    return [v for v in 묶음.values() if len(v) > 1]
+
+
+def 중복기준찾기(행들: list, 열들: list) -> list:
+    """[(칸들, 겹친 행 묶음)]. 나머지 칸이 다른 행까지 4% 넘게 겹치는 묶음은 행을 구분하지 못하는 것으로 본다."""
+    가짓수 = {c.이름: len({줄[c.이름] for 줄 in 행들 if 줄.get(c.이름)}) for c in 열들}
+    볼것 = [c for c in 열들 if 가짓수[c.이름] > 1 and 정리(c.이름).casefold() not in 순번말 and "," not in c.이름
+           and sum(bool(줄.get(c.이름)) for 줄 in 행들) >= len(행들) * 0.9]
+    볼것 = sorted(sorted(볼것, key=lambda c: -가짓수[c.이름])[:12], key=열들.index)   # 칸이 많아도 금방 끝나게 한다
+    찾음 = []
+    for 숫자도 in (False, True):
+        for 수 in (1, 2, 3):
+            for 칸들 in combinations([c.이름 for c in 볼것 if 숫자도 or c.종류 != "숫자"], 수):
+                if any(set(것) <= set(칸들) for 것, _ in 찾음):
+                    continue
+                묶음들, 나머지, 다른행 = 겹친행(행들, 칸들), [c.이름 for c in 볼것 if c.이름 not in 칸들], 0
+                for 첫, *뒤 in 묶음들:
+                    for i in 뒤:
+                        견줄것 = [c for c in 나머지 if 행들[첫].get(c) and 행들[i].get(c)]
+                        다른행 += 2 * (sum(행들[첫][c] == 행들[i][c] for c in 견줄것) < len(견줄것) * 0.75)
+                if 다른행 <= len(행들) * 0.04:
+                    찾음.append((칸들, 묶음들))
+        if 찾음:
+            break
+    찾음.sort(key=lambda x: (not x[1], -sum(math.log(가짓수[c]) for c in x[0])))
+    답, 본것 = [], []
+    for 칸들, 묶음들 in 찾음:   # 같은 행을 찾는 기준은 하나만 보여 준다
+        행번호 = {i for v in 묶음들 for i in v}
+        if 행번호 not in 본것:
+            본것.append(행번호)
+            답.append((칸들, 묶음들))
+    return 답[:3]
 
 
 # ── 규칙 파일 쓰기 ─────────────────────────────────────────
@@ -259,8 +303,8 @@ def 설정쓰기(경로: Path, 설정: dict):
     확인하고교체(wb, 경로)
 
 
-def 답쓰기(경로: Path, 별칭, 새열, 제외, 선택=()):
-    if not (별칭 or 새열 or 제외 or 선택):
+def 답쓰기(경로: Path, 별칭, 새열, 제외, 선택=(), 겹침=()):
+    if not (별칭 or 새열 or 제외 or 선택 or 겹침):
         return
     wb = load_workbook(경로)
     for 이름 in 새열:   # 새 칸에도 같은 뜻의 이름이 붙을 수 있어 먼저 더한다
@@ -269,6 +313,9 @@ def 답쓰기(경로: Path, 별칭, 새열, 제외, 선택=()):
     for 칸들 in wb["열"].iter_rows(min_row=2, max_col=4):
         if 칸들[0].value in 선택:
             칸들[3].value = None
+    if 겹침:
+        줄바꿔쓰기(시트얻기(wb, "중복", ["함께 비교할 열"]), [[", ".join(겹침)]], 1)
+        줄바꿔쓰기(시트얻기(wb, "재제출 비교", ["행을 식별할 열"]), [[c] for c in 겹침], 1)
     for 이름 in 제외:
         끝칸추가(시트얻기(wb, "시트 선택", ["동작", "시트 이름 또는 패턴"]), ["제외", 이름])
     확인하고교체(wb, 경로)
@@ -301,9 +348,8 @@ def 확인하고교체(wb, 경로: Path):
 def 결과정리(작업: str, 결과: Path, 요청: dict, 파일들: list, 규: m.규칙) -> dict:
     """결과 화면에 필요한 것을 모아 결과 폴더에 남긴다. 지난 취합도 이것으로 다시 연다."""
     바뀜, 소식 = 비교읽기(결과)
-    읽은이름 = [set(낱말들(f.이름)) for f in 파일들 if not f.건너뜀]   # '비품_총무팀'과 '비품_영업팀'이면 '총무팀', '영업팀'만 보여 준다
-    공통 = set.intersection(*읽은이름) if len(읽은이름) > 1 else set()
-    곳이름 = {f.이름: f.제출처 or " ".join(w for w in 낱말들(f.이름) if w not in 공통) or Path(f.이름).stem for f in 파일들}
+    짧은이름 = 곳이름들([f.이름 for f in 파일들 if not f.건너뜀])
+    곳이름 = {f.이름: f.제출처 or 짧은이름.get(f.이름) or Path(f.이름).stem for f in 파일들}
     고칠, 통과 = [], []
     for f in 파일들:
         for 줄 in f.행들:
@@ -525,7 +571,7 @@ class 화면서버:
     def 질문들(self, 것: 대기, 폴더: Path, 규: m.규칙, 답: dict, 더하기=False, 새양식=False):
         """(다음 질문, 남은 질문 수, 답을 모아 바꿀 것). 답은 규의 사본에만 적용해 본다."""
         규 = copy.deepcopy(규)
-        질문, 이름바꿈, 별칭, 새열, 제외, 선택, 함께 = [], {}, defaultdict(list), [], [], [], self.함께읽기(폴더)
+        질문, 이름바꿈, 별칭, 새열, 제외, 선택, 겹침, 함께 = [], {}, defaultdict(list), [], [], [], [], self.함께읽기(폴더)
         if 더하기:
             있는것 = [unicodedata.normalize("NFC", p.name) for p in m.받은파일목록(폴더 / "받은파일")]
             for 이름 in [*것.책들, *것.못연]:
@@ -557,12 +603,38 @@ class 화면서버:
                 질문.append({"키": 키, "종류": "시트", "시트": ws.title, "파일": 이름, "열": list(제목.자리), "줄들": 표본(ws, 제목, 제목.자리)})
         규.시트제외 += [m.시트글자(v) for v in 제외]
 
-        while True:   # 답을 적용하면 못 읽던 시트가 읽히기도 하므로, 더 적용할 답이 없을 때까지 다시 본다
-            읽힘, 모름, 적용 = 읽기(), {}, False
+        if not 질문:
+            읽힘, 목록 = self.칸이름맞추기(읽기, 규, 답, 별칭, 새열)
+            if 목록:
+                열값 = {c.이름: 표본값(읽힘, c.이름) for c in 규.열}
+                질문.append({"종류": "칸이름", "목록": 목록, "열값": 열값, "새칸": 새열})
+        if 새양식 and not 질문:
+            빠짐 = []   # 미리 고른 '꼭 적기'가 일부 파일에는 아예 없는 칸일 수 있다
+            for c in 규.열:
+                없는곳 = list(dict.fromkeys(이름 for 이름, _, 제목 in 읽힘 if c.이름 not in 제목.자리))
+                키 = f"빠짐:{정리(c.이름)}"
+                if c.필수 and 없는곳:
+                    빠짐.append({"키": 키, "열": c.이름, "파일": 없는곳[0], "파일수": len(없는곳)})
+                    if 답.get(키) == "비움":
+                        선택.append(c.이름)
+            if isinstance(답.get("중복"), list):
+                겹침 = [c.이름 for c in 규.열 if c.이름 in 답["중복"] and "," not in c.이름]
+            else:
+                질문.append({"종류": "마지막", "빠짐": 빠짐, "모두": len({이름 for 이름, *_ in 읽힘}), **self.중복묻기(것, 읽힘, 규)})
+        return (질문[0] if 질문 else None), len(질문), {"이름바꿈": 이름바꿈, "별칭": 별칭, "새열": 새열, "제외": 제외, "선택": 선택, "겹침": 겹침, "함께": 함께}
+
+    @staticmethod
+    def 칸이름맞추기(읽기, 규: m.규칙, 답: dict, 별칭, 새열):
+        """(읽힌 시트들, 물어볼 이름들). 답은 규에 적용한다. 답이 없으면 짝을 임시로 넣어 가며 찾는다.
+        짝을 넣어야 읽히는 시트가 있고, 짝이 정해질수록 남은 이름의 짝도 좁혀지기 때문이다."""
+        목록, 값모음 = {}, {}
+        while True:
+            읽힘, 모름 = 읽기(), {}
             for 이름, ws, 제목 in 읽힘:
                 for 자리, 열 in 제목.모르는열.items():
                     if 정리(열) not in 규.별칭:
                         모름.setdefault(정리(열), (열, []))[1].append((이름, ws, 제목, 자리))
+            적용 = False
             for 글자, (열, 곳들) in 모름.items():
                 고름, 적을이름 = 답.get(f"열:{글자}"), " ".join(unicodedata.normalize("NFC", 열).split())
                 if 고름 == "새칸":
@@ -570,34 +642,52 @@ class 화면서버:
                     규.열.append(m.열규칙(적을이름, "글자", False))
                     규.별칭[글자] = 적을이름
                 elif isinstance(고름, dict) and any(c.이름 == 고름.get("열") for c in 규.열) and "," not in 열:
+                    for 이름, ws, 제목, _ in 곳들:
+                        if (j := 제목.자리.get(고름["열"])) is not None:
+                            다른 = " ".join(str(ws.cell(제목.번호, j + 1).value).split())
+                            raise 안내오류(f"{이름}에는 ‘{다른}’ 칸과 ‘{적을이름}’ 칸이 따로 있어 둘 다 ‘{고름['열']}’ 칸으로 볼 수 없습니다. 하나는 다른 칸이나 새로운 칸으로 골라 주세요.")
                     별칭[고름["열"]].append(적을이름)
                     규.별칭[글자] = 고름["열"]
                 else:
                     continue
                 적용 = True
-            if not 적용:
-                break
-        for 글자, (열, 곳들) in 모름.items():
-            키, (파일, ws, 제목, 자리) = f"열:{글자}", 곳들[0]
-            if 답.get(키) == "모름":
+                break   # 한 파일의 두 이름이 같은 칸을 고르지 않았는지 하나씩 본다
+            if 적용:
                 continue
-            후보 = [c.이름 for c in 규.열 if all(c.이름 not in t.자리 for _, _, t, _ in 곳들)] if "," not in 열 else []
-            추천 = 추천하기(열, ws, 제목, 자리, 규, 후보)
-            질문.append({"키": 키, "종류": "같은뜻" if 추천 and 답.get(키) != "달라요" else "어떤칸", "열": 열, "추천": 추천, "후보": 후보,
-                       "파일": 파일, "파일수": len({이름 for 이름, *_ in 곳들}), "표본": 견줄값(ws, 제목, 자리, 열),
-                       "비교": 다른파일값(읽힘, 추천, 파일) if 추천 else None})
 
-        if 새양식 and not 질문:   # 미리 고른 '꼭 적기'가 일부 파일에는 아예 없는 칸일 수 있다
-            for c in 규.열:
-                없는곳 = list(dict.fromkeys(이름 for 이름, _, 제목 in 읽힘 if c.이름 not in 제목.자리))
-                키 = f"빠짐:{정리(c.이름)}"
-                if not c.필수 or not 없는곳 or 답.get(키) == "꼭":
-                    continue
-                if 답.get(키) == "비움":
-                    선택.append(c.이름)
-                else:
-                    질문.append({"키": 키, "종류": "빠짐", "열": c.이름, "파일": 없는곳[0], "파일수": len(없는곳), "모두": len({이름 for 이름, *_ in 읽힘})})
-        return (질문[0] if 질문 else None), len(질문), {"이름바꿈": 이름바꿈, "별칭": 별칭, "새열": 새열, "제외": 제외, "선택": 선택, "함께": 함께}
+            남은것 = {글자: x for 글자, x in 모름.items() if 답.get(f"열:{글자}") != "모름"}
+            for 약한근거 in (False, True):
+                for 글자, (열, 곳들) in 남은것.items():
+                    if "," not in 열 and (추천 := 추천하기(열, 곳들, 규, 읽힘, 값모음, 약한근거)):
+                        목록[글자] = 칸묻기(글자, 열, 곳들, 추천, 약한근거)
+                        규.별칭[글자] = 추천
+                        적용 = True
+                        break
+                if 적용:
+                    break
+            if 적용:
+                continue
+            for 글자, (열, 곳들) in 남은것.items():
+                목록[글자] = 칸묻기(글자, 열, 곳들, None, True)
+            break
+        for 글자, x in 목록.items():   # 짝을 임시로 넣은 이름은 다른 칸으로 바꿀 수 있게, 원래 이름이 있는 칸만 뺀다
+            있음 = {열 for _, ws, 제목 in 읽힘 if 글자 in (줄 := [정리(칸.value) for 칸 in ws[제목.번호]])
+                  for 글 in 줄 if 글 not in 목록 and (열 := 규.별칭.get(글))}
+            x["후보"] = [c.이름 for c in 규.열 if c.이름 not in 있음] if "," not in x["열"] else []
+        return 읽힘, sorted(목록.values(), key=lambda x: (x["추천"] is not None, not x["확인"]))
+
+    @staticmethod
+    def 중복묻기(것: 대기, 읽힘, 규: m.규칙) -> dict:
+        행들, 원래, 곳 = [], [], 곳이름들(list(dict.fromkeys(파일 for 파일, *_ in 읽힘)))
+        for 파일, ws, _ in 읽힘:
+            for 줄 in m.시트읽기(ws, 것.책들[파일][1][ws.title], 규).행들:
+                행들.append({c.이름: 견줄글(줄.원본.get(c.이름), c.종류) for c in 규.열})
+                원래.append((f"{곳[파일]} {줄.번호}행", 줄.원본))
+        열들 = [c.이름 for c in 규.열]
+        return {"행수": len(행들), "열": 열들, "기준들": [
+            {"칸": list(칸들), "겹침": sum(map(len, 묶음들)),
+             "줄들": [[원래[i][0], *(보기(원래[i][1].get(c)) for c in 열들)] for i in (묶음들[0][:2] if 묶음들 else [])]}
+            for 칸들, 묶음들 in 중복기준찾기(행들, 규.열)]}
 
     @staticmethod
     def 함께읽기(폴더: Path) -> set:
@@ -608,7 +698,7 @@ class 화면서버:
 
     @staticmethod
     def 답남기기(폴더: Path, 바꿀것):
-        답쓰기(폴더 / "규칙.xlsx", 바꿀것["별칭"], 바꿀것["새열"], 바꿀것["제외"], 바꿀것["선택"])
+        답쓰기(폴더 / "규칙.xlsx", 바꿀것["별칭"], 바꿀것["새열"], 바꿀것["제외"], 바꿀것["선택"], 바꿀것["겹침"])
         if 바꿀것["함께"]:
             (폴더 / "화면답.json").write_text(json.dumps({"함께합칠시트": sorted(바꿀것["함께"])}, ensure_ascii=False), encoding="utf-8")
 
@@ -688,7 +778,7 @@ class 화면서버:
             "이름": d["작업"], "행수": len(행들), "막힘": "", "앞줄": [],
             "열": [{"이름": c.이름, "종류": c.종류, "필수": c.필수} for c in 규.열],
             "계산": 계산보기(숫자, 있는식, True) + 계산보기(숫자, 더, False),
-            "겹침": 규.중복[0] if 규.중복 else [], "겹침여럿": len(규.중복) > 1, "겹침근거": "",
+            "겹침": 규.중복[0] if 규.중복 else [], "겹침여럿": len(규.중복) > 1,
             "보기": [[보기(줄.get(c.이름)) for c in 규.열] for 줄 in 행들[:3]],
             "제출처": [[곳, 담당] for 곳, 담당 in 규.제출처.items()]}}
 
@@ -719,30 +809,72 @@ def 표본(ws, 제목, 자리들: dict, 수=2) -> list:
     return 답
 
 
-def 추천하기(열, ws, 제목, 자리, 규: m.규칙, 후보: list):
-    """적힌 값의 종류가 같은 칸 가운데 이름이 비슷한 것. 모르는 칸도 빠진 필수 칸도 하나뿐이면 그것을 묻는다."""
-    종류 = 종류고르기([줄[자리] for 줄, _ in zip(자료줄(ws, 제목), range(50))])
-    맞는것 = [c for c in 규.열 if c.이름 in 후보 and c.종류 == 종류]
-    뺄것 = {c.이름: 0 for c in 규.열 if c not in 맞는것}
-    if 추천 := m.열추천(열, m.제목분석(0, {**제목.자리, **뺄것}, {}, [], []), 규):
-        return 추천
-    필수 = [c.이름 for c in 맞는것 if c.필수]
-    return 필수[0] if len(필수) == 1 and len(제목.모르는열) == 1 else None
+def 추천하기(열, 곳들: list, 규: m.규칙, 읽힘, 값모음: dict, 약한근거: bool):
+    """적힌 값의 종류가 같은 칸에서 짝을 찾는다. 약한 근거는 값의 모양이 닮은 것과 하나만 남은 것이다."""
+    값들 = [줄[자리] for _, ws, 제목, 자리 in 곳들[:5] for 줄, _ in zip(자료줄(ws, 제목), range(50)) if 자리 < len(줄) and not 빈값(줄[자리])]
+    종류 = 종류고르기(값들)
+    맞는것 = [c for c in 규.열 if c.종류 == 종류 and all(c.이름 not in 제목.자리 for _, _, 제목, _ in 곳들)]
+    if not 맞는것 or not 값들:
+        return None
+    if not 약한근거:
+        뺄것 = {c.이름: 0 for c in 규.열 if c not in 맞는것}
+        return m.열추천(열, m.제목분석(0, 뺄것, {}, [], []), 규)
+    if 종류 == "글자":
+        for c in 규.열:
+            if c.이름 not in 값모음:
+                값모음[c.이름] = 칸값들(읽힘, c.이름)
+        점수 = sorted(((닮음(값들, 값모음[c.이름]), c.이름) for c in 맞는것), reverse=True)
+        if 점수[0][0] >= 0.6 and (len(점수) == 1 or 점수[0][0] - 점수[1][0] >= 0.3):
+            return 점수[0][1]
+    모르는수 = max(sum(종류고르기([줄[j] for 줄, _ in zip(자료줄(ws, 제목), range(50)) if j < len(줄)]) == 종류
+                  for j, 이름 in 제목.모르는열.items() if 정리(이름) not in 규.별칭) for _, ws, 제목, _ in 곳들)
+    return 맞는것[0].이름 if len(맞는것) == 1 and 모르는수 == 1 else None
 
 
-def 견줄값(ws, 제목, 자리, 열) -> dict:
-    """묻는 칸과, 알아보기 쉽게 그 옆에 둘 칸 하나의 값"""
-    값들 = {이름: {보기(줄[j]) for 줄, _ in zip(자료줄(ws, 제목), range(20))} for 이름, j in 제목.자리.items() if j != 자리}
-    옆 = next((이름 for 이름, 것 in 값들.items() if len(것) > 1 and any(re.search(r"[가-힣A-Za-z]{2}", v) for v in 것)), next(iter(값들), None))
-    자리들 = {**({옆: 제목.자리[옆]} if 옆 else {}), 열: 자리}
-    return {"열": list(자리들), "줄들": 표본(ws, 제목, 자리들, 3)}
+def 칸값들(읽힘, 열, 한도=200) -> list:
+    답 = []
+    for _, ws, 제목 in 읽힘:
+        if (j := 제목.자리.get(열)) is not None:
+            답 += [줄[j] for 줄, _ in zip(자료줄(ws, 제목), range(30)) if j < len(줄) and not 빈값(줄[j])]
+        if len(답) >= 한도:
+            break
+    return 답
 
 
-def 다른파일값(읽힘, 열, 파일):
-    for 이름, ws, 제목 in 읽힘:
-        if 열 in 제목.자리 and 이름 != 파일:
-            return {"파일": 이름, **견줄값(ws, 제목, 제목.자리[열], 열)}
-    return None
+def 닮음(값들: list, 다른값들: list) -> float:
+    """0~1. 같은 값이 나오는 비율과, 글자를 종류로만 바꾼 모양(BL-1003 → A-9)이 겹치는 비율 가운데 큰 쪽"""
+    if not 값들 or not 다른값들:
+        return 0
+    def 모양(v):
+        return re.sub(r"[A-Za-z]+", "A", re.sub(r"[0-9]+", "9", re.sub(r"[가-힣]", "가", 정리(v))))
+    왼, 오른 = Counter(map(모양, 값들)), Counter(map(모양, 다른값들))
+    있는것 = {정리(v).casefold() for v in 다른값들}
+    return max(sum(min(n / len(값들), 오른[k] / len(다른값들)) for k, n in 왼.items()),
+               sum(정리(v).casefold() in 있는것 for v in 값들) / len(값들))
+
+
+def 짧은보기(값들) -> list:
+    return list(dict.fromkeys(보기(v)[:24] for v in 값들))[:3]
+
+
+def 표본값(읽힘, 열) -> list:
+    return 짧은보기(칸값들(읽힘, 열, 10))
+
+
+def 칸묻기(글자, 열, 곳들, 추천, 확인) -> dict:
+    파일, ws, 제목, 자리 = 곳들[0]
+    값들 = [줄[자리] for 줄, _ in zip(자료줄(ws, 제목), range(20)) if 자리 < len(줄) and not 빈값(줄[자리])]
+    return {"키": f"열:{글자}", "열": " ".join(열.split()), "추천": 추천, "확인": 확인, "값": 짧은보기(값들),
+            "파일": 파일, "파일수": len({이름 for 이름, *_ in 곳들})}
+
+
+def 견줄글(v, 종류) -> str:
+    """중복 검사와 같은 방법으로 값을 견준다. 표기만 다른 날짜는 같은 값이다."""
+    try:
+        v = None if 빈값(v) else m.값바꾸기(v, 종류)
+    except ValueError:
+        pass
+    return "" if 빈값(v) else 정리(v).casefold()
 
 
 # ── 서버 ───────────────────────────────────────────────────

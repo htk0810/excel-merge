@@ -57,6 +57,13 @@ label.check{display:flex;gap:14px;align-items:center;min-height:44px;font-size:1
 .error{background:#fff;border:2px solid #b3261e;border-radius:12px;padding:14px 20px;white-space:pre-line}
 .error::before{content:"확인해 주세요  ";font-weight:700;color:#b3261e}
 .wait{position:fixed;inset:0;background:rgba(255,255,255,.86);display:grid;place-items:center;font-size:22px;font-weight:600;text-align:center;padding:20px}
+.matches{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.match{display:grid;grid-template-columns:1fr 1fr;gap:6px 24px;padding:16px 20px;border-bottom:1px solid var(--thin)}.match:last-child{border-bottom:0}
+.look{background:var(--pale)}.tell{grid-column:1/-1;font-weight:600;font-size:16px}
+.from,.to{display:flex;flex-direction:column;gap:4px}.from strong{font-size:19px}.pair{display:flex;gap:12px;align-items:center}.pair select{flex:1;font-size:18px}.to .vals{padding-left:30px}.vals{font-size:16px}.small{font-size:15px}
+.picks{border:0;margin:0;padding:0;display:grid;gap:14px}.pick{border:1px solid var(--line);border-radius:14px;overflow:hidden}.pick:has(input:checked){border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.gone{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(max-width:600px){.match{grid-template-columns:1fr}}
 [hidden]{display:none!important}
 @media(max-width:600px){.go,.no{width:100%}.card .go,.card .no{font-size:17px}}
 </style>
@@ -185,28 +192,14 @@ function 취합고르기(후보, 일, 지난) {
 }
 
 function 묻기(q, 남음, 일, 지난) {
+  if (q.종류 === '칸이름') return 칸이름(q, 일, 지난);
+  if (q.종류 === '마지막') return 마지막(q, 일, 지난);
   받는중 = null;
   const 했음 = Object.keys(일.답).length;
   const 여기 = [...지난, () => 묻기(q, 남음, 일, 지난)];
   const 답하기 = (값) => () => 이동({ ...일, 답: { ...일.답, [q.키]: 값 } }, 여기);
   let 것;
-  if (q.종류 === '같은뜻') 것 = [
-    h('h1', {}, h('span', { class: 'hl' }, q.열), ' 칸은 ', h('span', { class: 'hl2' }, q.추천), ' 칸과 같은 뜻인가요?'),
-    q.파일수 > 1 && h('p', { class: 'sub' }, `파일 ${q.파일수}개에 이렇게 적혀 있습니다.`),
-    h('div', { class: 'row', style: 'align-items:flex-start;gap:24px' }, h('section', { class: 'box' }, h('h2', {}, q.파일), 작은표(q.표본.열, q.표본.줄들, q.열, 'pale')),
-      q.비교 && h('section', { class: 'box' }, h('h2', {}, q.비교.파일), 작은표(q.비교.열, q.비교.줄들, q.추천, 'pale2'))),
-    h('div', { class: 'row' }, 단추('네, 같은 뜻이에요', 답하기({ 열: q.추천 })), 단추('아니요, 달라요', 답하기('달라요'), 'no'))];
-  else if (q.종류 === '어떤칸') 것 = [
-    h('h1', {}, h('span', { class: 'hl' }, q.열), ' 칸은 어떤 칸인가요?'),
-    h('section', { class: 'box', style: 'flex:none;max-width:640px' }, h('h2', {}, q.파일), 작은표(q.표본.열, q.표본.줄들, q.열, 'pale')),
-    q.후보.length > 0 && h('section', { style: 'display:grid;gap:12px' }, h('h2', {}, '같은 뜻의 칸이 있으면 고르세요'), h('div', { class: 'row' }, q.후보.map((c) => 단추(c, 답하기({ 열: c }), 'chip')))),
-    h('section', { style: 'display:grid;gap:12px;max-width:640px' }, h('h2', {}, q.후보.length ? '없으면' : '골라 주세요'),
-      단추('새로운 칸이에요. 함께 합쳐 주세요', 답하기('새칸'), 'no'), 단추('잘 모르겠어요. 고칠 곳에 남겨 주세요', 답하기('모름'), 'no'))];
-  else if (q.종류 === '빠짐') 것 = [
-    h('h1', {}, h('span', { class: 'hl' }, q.열), ' 칸은 꼭 있어야 하나요?'),
-    h('p', { class: 'sub' }, `파일 ${q.모두}개 중 ${q.파일수}개에 이 칸이 없습니다. 예: ${q.파일}`),
-    h('div', { class: 'row' }, 단추('없어도 괜찮아요', 답하기('비움')), 단추('꼭 있어야 해요. 고칠 곳에 표시해 주세요', 답하기('꼭'), 'no'))];
-  else if (q.종류 === '시트') 것 = [
+  if (q.종류 === '시트') 것 = [
     h('h1', {}, h('span', { class: 'hl' }, q.시트), ' 시트는 빼고 합칠까요?'),
     h('section', { class: 'box', style: 'flex:none' }, h('h2', {}, q.파일), 작은표(q.열, q.줄들, null, 'pale')),
     h('div', { class: 'row' }, 단추('네, 빼 주세요', 답하기('빼기')), 단추('아니요, 같이 합쳐요', 답하기('함께'), 'no'))];
@@ -218,10 +211,79 @@ function 묻기(q, 남음, 일, 지난) {
     h('div', { class: 'row between sub', style: 'font-size:17px;justify-content:flex-start' }, 뒤로(일, 지난), h('span', {}, '답은 기억해 두고 다음부터 묻지 않습니다.')));
 }
 
+// 모르는 칸 이름을 한 화면에서 모두 짝짓는다
+function 칸이름(q, 일, 지난) {
+  받는중 = null;
+  const 고름 = { ...(q.고름 || {}) }, 줄들 = [];
+  const 여기 = [...지난, () => 칸이름({ ...q, 고름 }, 일, 지난)];
+  const 아래 = h('p', { class: 'sub', role: 'status', style: 'font-size:17px' });
+  const 남음 = () => q.목록.filter((x) => !고름[x.키]).length;
+  const 세기 = () => { const n = 남음(); 아래.textContent = n ? `아직 고르지 않은 칸이 ${n}개 있습니다.` : '답은 기억해 두고 다음부터 묻지 않습니다.'; };
+  for (const [i, x] of q.목록.entries()) {
+    if (!(x.키 in 고름) && x.추천) 고름[x.키] = '=' + x.추천;
+    const 값 = h('span', { class: 'sub vals' }), 표시 = h('div', { class: 'tell' });
+    const 줄 = h('li', { class: 'match' });
+    const 고르기 = h('select', { id: 'col' + i, 'aria-label': `${x.열} 칸과 같은 칸`, onchange: (e) => { 고름[x.키] = e.target.value; x.봄 = true; 그림(); 세기(); } },
+      h('option', { value: '', disabled: true, selected: !고름[x.키] }, '골라 주세요'),
+      [...new Set([...(x.추천 ? [x.추천] : []), ...x.후보])].map((c) => h('option', { value: '=' + c, selected: 고름[x.키] === '=' + c }, c)),
+      h('option', { value: '새칸', selected: 고름[x.키] === '새칸' }, '새로운 칸으로 더하기'), h('option', { value: '모름', selected: 고름[x.키] === '모름' }, '잘 모르겠어요'));
+    const 그림 = () => {
+      const v = 고름[x.키] || '', 볼것 = !v || (x.확인 && !x.봄);
+      줄.classList.toggle('look', 볼것);
+      표시.textContent = !v ? '짝을 찾지 못했습니다. 골라 주세요.' : 볼것 ? '이름이 달라 적힌 값을 보고 골랐습니다. 확인해 주세요.' : '';
+      표시.hidden = !표시.textContent;
+      값.textContent = v[0] === '=' ? (q.열값[v.slice(1)] || []).join(', ') : v === '새칸' ? '표에 이 칸을 더합니다' : v === '모름' ? '이 시트의 행을 고칠 곳에 남깁니다' : '';
+    };
+    그림();
+    줄.append(h('div', { class: 'from' }, h('strong', {}, x.열), h('span', { class: 'sub vals' }, x.값.join(', ') || '적힌 값 없음'), h('span', { class: 'sub small' }, x.파일수 > 1 ? `${x.파일} 외 ${x.파일수 - 1}개` : x.파일)),
+      h('div', { class: 'to' }, h('div', { class: 'pair' }, h('span', { 'aria-hidden': 'true' }, '→'), 고르기), 값), 표시);
+    줄들.push(줄);
+  }
+  세기();
+  const 보내 = () => {
+    if (남음()) { 오류('노란 칸에서 아직 고르지 않은 것이 있습니다.'); $('col' + q.목록.findIndex((x) => !고름[x.키])).focus(); return; }
+    const 답 = Object.fromEntries(q.목록.map((x) => [x.키, 고름[x.키][0] === '=' ? { 열: 고름[x.키].slice(1) } : 고름[x.키]]));
+    이동({ ...일, 답: { ...일.답, ...답 } }, 여기);
+  };
+  그리기(1, 'mid', h('div', {}, h('h1', {}, '이름이 다른 칸을 이렇게 맞출까요?'), h('p', { class: 'sub', style: 'margin-top:8px' }, `칸 이름 ${q.목록.length}개를 적힌 값과 견줘 짝지었습니다. 다른 것만 바꾸세요.`)),
+    h('ul', { class: 'matches' }, 줄들), h('div', { class: 'row', style: 'align-items:center' }, 단추('맞아요, 다음', 보내), 뒤로(일, 지난)), 아래);
+}
+
+// 칸 이름을 맞춘 뒤, 실제로 겹친 줄을 보고 중복 기준을 고른다
+function 마지막(q, 일, 지난) {
+  받는중 = null;
+  let 고른것 = q.고른것 ?? (q.기준들.length ? 0 : '없음');
+  const 직접 = new Set(q.직접 || []), 비움 = { ...Object.fromEntries(q.빠짐.map((x) => [x.키, true])), ...(q.비움 || {}) };
+  const 여기 = [...지난, () => 마지막({ ...q, 고른것, 직접: [...직접], 비움 }, 일, 지난)];
+  const 칩들 = h('div', { class: 'row', style: 'gap:8px;padding:0 20px 18px' }, q.열.filter((c) => !c.includes(',')).map((c) => {
+    const b = 단추(c, () => { 직접.has(c) ? 직접.delete(c) : 직접.add(c); b.setAttribute('aria-pressed', 직접.has(c)); }, 'chip', { 'aria-pressed': String(직접.has(c)) });
+    return b;
+  }));
+  const 카드 = (값, 제목, 설명, ...안) => h('div', { class: 'pick' }, h('label', { class: 'check', style: 'padding:14px 20px' }, h('input', { type: 'radio', name: 'dup', checked: 고른것 === 값, onchange: () => { 고른것 = 값; 칩들.hidden = 값 !== '직접'; } }), h('span', {}, 제목, 설명 && h('span', { class: 'sub', style: 'display:block;font-weight:400;font-size:17px' }, 설명))), 안);
+  칩들.hidden = 고른것 !== '직접';
+  const 보내 = () => {
+    if (고른것 === '직접' && !직접.size) { 오류('중복으로 볼 칸을 하나 이상 골라 주세요.'); return; }
+    const 중복 = 고른것 === '직접' ? q.열.filter((c) => 직접.has(c)) : 고른것 === '없음' ? [] : q.기준들[고른것].칸;
+    이동({ ...일, 답: { ...일.답, 중복, ...Object.fromEntries(q.빠짐.map((x) => [x.키, 비움[x.키] ? '비움' : '꼭'])) } }, 여기);
+  };
+  그리기(1, 'mid', h('div', {}, h('h1', {}, '어떤 칸이 같으면 두 번 적은 것인가요?'),
+      h('p', { class: 'sub', style: 'margin-top:8px' }, q.기준들.some((x) => x.겹침) ? '실제로 겹친 두 줄을 보고 고르세요.' : `${q.행수.toLocaleString('ko')}행에는 두 번 적은 것이 없습니다. 앞으로 확인할 칸을 골라 주세요.`),
+      q.행수 < 30 && h('p', { class: 'sub', style: 'font-size:17px' }, '행이 적어 우연히 겹치지 않았을 수도 있습니다.')),
+    h('fieldset', { class: 'picks' }, h('legend', { class: 'gone' }, '중복으로 볼 기준'),
+      q.기준들.map((x, i) => 카드(i, h('span', {}, h('span', { class: 'hl' }, x.칸.join(' + ')), x.칸.length > 1 ? ' 모두 같으면' : ' 같으면'), x.겹침 ? `${x.겹침.toLocaleString('ko')}행이 겹칩니다` : '지금은 겹치는 행이 없습니다',
+        x.줄들.length > 0 && h('div', { style: 'overflow-x:auto;padding:0 6px 10px' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, '적힌 곳'), q.열.map((c) => h('th', { scope: 'col', class: x.칸.includes(c) ? 'bad' : '' }, c)))),
+          h('tbody', {}, x.줄들.map((줄) => h('tr', {}, 줄.map((v, k) => h('td', { class: [k ? 짧음(v) : '', k && x.칸.includes(q.열[k - 1]) ? 'pale' : ''].join(' ') }, v || ' '))))))))),
+      카드('직접', '직접 고르기', '', 칩들),
+      카드('없음', '중복을 확인하지 않기', '고친 파일을 받아도 바뀐 곳을 보여 주지 못합니다.')),
+    q.빠짐.length > 0 && h('section', {}, h('h2', {}, '일부 파일에 없는 칸'), h('div', { class: 'list', style: 'margin-top:10px' }, q.빠짐.map((x, i) => h('div', {}, h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'miss' + i, checked: 비움[x.키], onchange: (e) => { 비움[x.키] = e.target.checked; } }), `${x.열} 칸은 없어도 괜찮습니다`),
+      h('p', { class: 'sub', style: 'font-size:16px' }, `파일 ${q.모두}개 중 ${x.파일수}개에 없습니다. 예: ${x.파일}. 꼭 있어야 하면 표시를 지우세요.`))))),
+    h('div', { class: 'row', style: 'align-items:center' }, 단추('이대로 합치기', 보내), 뒤로(일, 지난)));
+}
+
 // ── 검사 내용 정하기 ── 처음 보는 양식과 '검사 방법 바꾸기'가 같이 쓴다
 function 양식(p, 일, 지난, 바꾸기) {
   받는중 = null;
-  const 열 = p.열.map((c) => ({ ...c })), 계산 = p.계산.map((c) => ({ ...c })), 겹침 = new Set(p.겹침);
+  const 열 = p.열.map((c) => ({ ...c })), 계산 = p.계산.map((c) => ({ ...c })), 겹침 = new Set(p.겹침 || []);
   let 이름 = p.이름, 곳들 = (p.제출처 || []).map((x) => x.filter(Boolean).join(', ')).join('\n');
   const 숫자 = (c) => typeof c === 'number' || 열.find((x) => x.이름 === c)?.종류 === '숫자';
   const 식글 = ([왼, 기호, 오른, 결과]) => `${왼} ${기호} ${typeof 오른 === 'number' ? 오른.toLocaleString('ko') : 오른} = ${결과}`;
@@ -235,8 +297,8 @@ function 양식(p, 일, 지난, 바꾸기) {
       h('span', { class: 'sub', style: 'font-size:17px' }, 됨 ? c.근거 : '세 칸이 모두 숫자여야 확인할 수 있습니다'));
   }));
   계산그리기();
-  const 겹침근거 = h('p', { class: 'sub', style: 'font-size:17px;margin-top:8px', role: 'status' }), 처음겹침 = p.겹침.join();
-  const 겹침말 = () => { 겹침근거.textContent = p.겹침여럿 ? '중복 기준이 여러 개라 규칙.xlsx에서만 바꿀 수 있습니다.' : !겹침.size ? '고르지 않으면 중복을 확인하지 않고, 고친 파일을 받아도 바뀐 곳을 보여 주지 못합니다.' : 겹침.size > 1 ? '고른 칸이 모두 같으면 중복으로 봅니다.' : [...겹침].join() === 처음겹침 && p.겹침근거 ? p.겹침근거 : '이 칸의 값이 같으면 중복으로 봅니다.'; };
+  const 겹침근거 = h('p', { class: 'sub', style: 'font-size:17px;margin-top:8px', role: 'status' });
+  const 겹침말 = () => { 겹침근거.textContent = p.겹침여럿 ? '중복 기준이 여러 개라 규칙.xlsx에서만 바꿀 수 있습니다.' : !겹침.size ? '고르지 않으면 중복을 확인하지 않고, 고친 파일을 받아도 바뀐 곳을 보여 주지 못합니다.' : 겹침.size > 1 ? '고른 칸이 모두 같으면 중복으로 봅니다.' : '이 칸의 값이 같으면 중복으로 봅니다.'; };
   겹침말();
   const 앞줄 = h('div', { class: 'scroll', hidden: true }, h('table', {}, h('tbody', {}, p.앞줄.filter((x) => x.값.length).map((x) => h('tr', {}, h('td', {}, 단추(`${x.번호}번째 줄`, () => 이동({ ...일, 제목줄: x.번호 }, 지난), 'chip')), h('td', {}, x.값.join('  |  ')))))));
   const 보내 = () => 바꾸기
@@ -253,13 +315,13 @@ function 양식(p, 일, 지난, 바꾸기) {
     }))), h('tbody', {}, p.보기.map((줄) => h('tr', {}, 줄.map((v) => h('td', {}, v || ' '))))))),
       p.앞줄.length > 0 && h('div', { style: 'margin-top:8px' }, 단추('칸 이름이 이 줄이 아니에요', (e) => { 앞줄.hidden = !앞줄.hidden; e.target.setAttribute('aria-expanded', !앞줄.hidden); }, 'link', { 'aria-expanded': 'false' }), 앞줄)),
     h('div', { class: 'list' }, 계산.length > 0 && 계산칸,
-      h('div', {}, h('h2', {}, '같은 값이 두 번 나오면 안 되는 칸'), h('div', { class: 'row', style: 'gap:8px;margin-top:10px' }, 열.filter((c) => !c.이름.includes(',')).map((c) => {
+      바꾸기 && h('div', {}, h('h2', {}, '어떤 칸이 같으면 두 번 적은 것인가요?'), h('div', { class: 'row', style: 'gap:8px;margin-top:10px' }, 열.filter((c) => !c.이름.includes(',')).map((c) => {
         const b = 단추(c.이름, () => { 겹침.has(c.이름) ? 겹침.delete(c.이름) : 겹침.add(c.이름); b.setAttribute('aria-pressed', 겹침.has(c.이름)); 겹침말(); }, 'chip', { 'aria-pressed': String(겹침.has(c.이름)), disabled: p.겹침여럿 });
         return b;
       })), 겹침근거),
       바꾸기 ? h('div', {}, h('label', { for: 'places' }, h('h2', {}, '파일을 내야 할 곳'), h('span', { class: 'sub', style: 'font-size:17px' }, '한 줄에 하나씩 적으면 아직 내지 않은 곳을 알려 줍니다. 파일 이름에 이 글자가 들어 있어야 합니다. 예: 총무팀, 김가상')), h('textarea', { id: 'places', rows: 5, style: 'margin-top:10px;max-width:560px;display:block', value: 곳들, oninput: (e) => { 곳들 = e.target.value; } }))
         : h('div', {}, h('label', { class: 'row', style: 'align-items:center;font-size:19px;font-weight:600' }, '이 취합의 이름', h('input', { type: 'text', id: 'name', value: 이름, maxlength: 60, style: 'width:280px', oninput: (e) => { 이름 = e.target.value; } })))),
-    h('div', { class: 'row', style: 'align-items:center' }, 단추(바꾸기 ? '바꾸고 다시 합치기' : '이대로 합치기', 보내, 'go', { disabled: !!p.막힘 }), 바꾸기 ? 단추('바꾸지 않기', 바꾸기, 'link') : 뒤로(일, 지난)));
+    h('div', { class: 'row', style: 'align-items:center' }, 단추(바꾸기 ? '바꾸고 다시 합치기' : '맞아요, 다음', 보내, 'go', { disabled: !!p.막힘 }), 바꾸기 ? 단추('바꾸지 않기', 바꾸기, 'link') : 뒤로(일, 지난)));
 }
 
 // ── 받기 ──
