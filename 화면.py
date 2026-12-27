@@ -23,7 +23,7 @@ import urllib.request
 import webbrowser
 from collections import Counter, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from itertools import combinations
+from itertools import combinations, permutations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -37,11 +37,17 @@ from 취합 import 빈값, 안내오류, 정리
 최대크기 = 50 * 1024 * 1024
 예시말 = ("예시", "견본", "샘플")
 순번말 = {"연번", "순번", "번호", "no", "no."}   # 숫자지만 셈하는 값이 아니다
+번호말 = re.compile(r"(번|번호|코드|아이디|id|code|no\.?)$", re.I)   # 사번, 품번처럼 하나를 가리키는 칸
 화면행수, 고칠행수 = 200, 1000
 
 
 def 예시시트(이름) -> bool:
     return any(말 in 정리(이름) for 말 in 예시말)
+
+
+def 번호칸(이름) -> bool:
+    이름 = 정리(이름)
+    return bool(번호말.search(이름)) and 이름.casefold() not in 순번말
 
 
 def 보기(v) -> str:
@@ -203,7 +209,7 @@ def 제안하기(책들: dict, 제목줄=None) -> dict:
     막힘 = [str(r) for r in ws.merged_cells.ranges if r.min_row <= 번호 <= r.max_row]
     규 = m.규칙([m.열규칙(c, "글자", False) for c in 이름들], {정리(c): c for c in 이름들})
     행들 = 모은행({파일: 책들[파일], **책들}, 규)   # 기준 파일의 행부터
-    종류표 = {c: "글자" if 정리(c).casefold() in 순번말 else 종류고르기([줄.get(c) for 줄 in 행들]) for c in 이름들}
+    종류표 = {c: "글자" if 정리(c).casefold() in 순번말 or 번호칸(c) else 종류고르기([줄.get(c) for 줄 in 행들]) for c in 이름들}
     # 칸 이름을 다르게 적은 파일의 행은 그 칸을 셀 때 뺀다
     칸값 = {c: [줄[c] for 줄 in 행들 if c in 줄] for c in 이름들}
     채움 = {c: bool(값들) and sum(not 빈값(v) for v in 값들) >= len(값들) * 0.9 for c, 값들 in 칸값.items()}
@@ -249,7 +255,8 @@ def 중복기준찾기(행들: list, 열들: list) -> list:
                     찾음.append((칸들, 묶음들))
         if 찾음:
             break
-    찾음.sort(key=lambda x: (not x[1], -sum(math.log(가짓수[c]) for c in x[0])))
+    # 실제로 겹친 행이 있고, 번호나 코드가 많이 들고, 값이 여러 가지인 것부터
+    찾음.sort(key=lambda x: (not x[1], -sum(map(번호칸, x[0])), -sum(math.log(가짓수[c]) for c in x[0])))
     답, 본것 = [], []
     for 칸들, 묶음들 in 찾음:   # 같은 행을 찾는 기준은 하나만 보여 준다
         행번호 = {i for v in 묶음들 for i in v}
@@ -661,6 +668,7 @@ class 화면서버:
                     if "," not in 열 and (추천 := 추천하기(열, 곳들, 규, 읽힘, 값모음, 약한근거)):
                         목록[글자] = 칸묻기(글자, 열, 곳들, 추천, 약한근거)
                         규.별칭[글자] = 추천
+                        값모음.clear()   # 새로 짝지은 파일의 값도 견주는 데 쓴다
                         적용 = True
                         break
                 if 적용:
@@ -812,23 +820,64 @@ def 표본(ws, 제목, 자리들: dict, 수=2) -> list:
 def 추천하기(열, 곳들: list, 규: m.규칙, 읽힘, 값모음: dict, 약한근거: bool):
     """적힌 값의 종류가 같은 칸에서 짝을 찾는다. 약한 근거는 값의 모양이 닮은 것과 하나만 남은 것이다."""
     값들 = [줄[자리] for _, ws, 제목, 자리 in 곳들[:5] for 줄, _ in zip(자료줄(ws, 제목), range(50)) if 자리 < len(줄) and not 빈값(줄[자리])]
-    종류 = 종류고르기(값들)
+    종류 = "글자" if 번호칸(열) else 종류고르기(값들)
     맞는것 = [c for c in 규.열 if c.종류 == 종류 and all(c.이름 not in 제목.자리 for _, _, 제목, _ in 곳들)]
     if not 맞는것 or not 값들:
         return None
+    for c in 규.열:
+        if c.이름 not in 값모음:
+            값모음[c.이름] = 칸값들(읽힘, c.이름)
+    크기차 = {}
+    if 종류 == "숫자":
+        if (식짝 := 계산으로짝찾기(열, 곳들, 규)) is not None:
+            맞는것 = [c for c in 맞는것 if c.이름 in 식짝]   # 계산이 맞지 않는 짝은 이름이 비슷해도 버린다
+            if len(식짝) == 1 and 맞는것:
+                return 맞는것[0].이름
+        크기차 = {c.이름: abs(크기(값들) - 크기(값모음[c.이름])) for c in 맞는것}
+        if not 약한근거:
+            맞는것 = [c for c in 맞는것 if 크기차[c.이름] <= 1]   # 열 배 넘게 다르면 이름만 보고 짝짓지 않는다
     if not 약한근거:
         뺄것 = {c.이름: 0 for c in 규.열 if c not in 맞는것}
         return m.열추천(열, m.제목분석(0, 뺄것, {}, [], []), 규)
     if 종류 == "글자":
-        for c in 규.열:
-            if c.이름 not in 값모음:
-                값모음[c.이름] = 칸값들(읽힘, c.이름)
         점수 = sorted(((닮음(값들, 값모음[c.이름]), c.이름) for c in 맞는것), reverse=True)
         if 점수[0][0] >= 0.6 and (len(점수) == 1 or 점수[0][0] - 점수[1][0] >= 0.3):
             return 점수[0][1]
+    if 종류 == "숫자" and len(맞는것) > 1:
+        첫, 둘 = sorted(맞는것, key=lambda c: 크기차[c.이름])[:2]
+        if 크기차[첫.이름] <= 0.5 and 크기차[둘.이름] >= 크기차[첫.이름] + 1:
+            return 첫.이름
     모르는수 = max(sum(종류고르기([줄[j] for 줄, _ in zip(자료줄(ws, 제목), range(50)) if j < len(줄)]) == 종류
                   for j, 이름 in 제목.모르는열.items() if 정리(이름) not in 규.별칭) for _, ws, 제목, _ in 곳들)
     return 맞는것[0].이름 if len(맞는것) == 1 and 모르는수 == 1 else None
+
+
+def 계산으로짝찾기(열, 곳들: list, 규: m.규칙):
+    """이 칸을 어디에 넣어야 규칙의 계산이 맞는지 본다. 맞는 칸들의 집합이고, 알 수 없으면 None이다."""
+    for _, ws, 제목, 자리 in 곳들[:3]:
+        줄들 = [[숫자로(v) for v in 줄] for 줄, _ in zip(자료줄(ws, 제목), range(30))]
+        빈숫자 = [j for j, 이름 in 제목.모르는열.items() if 정리(이름) not in 규.별칭 and sum(j < len(줄) and 줄[j] is not None for 줄 in 줄들) * 2 > len(줄들)]
+        for 왼, 기호, 오른, 결과 in 규.계산:
+            식칸 = [c for c in (왼, 오른, 결과) if isinstance(c, str)]
+            없음 = [c for c in 식칸 if c not in 제목.자리]
+            if not 없음 or len(빈숫자) > 8:
+                continue
+            가능 = defaultdict(set)
+            for 고른 in permutations(빈숫자, len(없음)):
+                칸 = {**{c: 제목.자리[c] for c in 식칸 if c in 제목.자리}, **dict(zip(없음, 고른))}
+                맞음, 비교 = 계산세기([{c: 줄[j] if j < len(줄) else None for c, j in 칸.items()} for 줄 in 줄들], 왼, 기호, 오른, 결과)
+                if 맞음 >= 3 and 맞음 * 2 > 비교:
+                    for c, j in zip(없음, 고른):
+                        가능[j].add(c)
+            if 자리 in 가능:
+                return 가능[자리]
+    return None
+
+
+def 크기(값들) -> float:
+    """숫자들의 가운데 값이 몇 자리인지. 0과 읽지 못한 값은 뺀다."""
+    수 = sorted(abs(n) for v in 값들 if (n := 숫자로(v)))
+    return math.log10(수[len(수) // 2]) if 수 else 0
 
 
 def 칸값들(읽힘, 열, 한도=200) -> list:
