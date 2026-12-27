@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>엑셀 취합</title>
+<style>
+:root{color-scheme:light;--ink:#161a20;--sub:#4b5563;--line:#cfd4db;--thin:#e4e7eb;--mark:#ffe66b;--pale:#fff7cf;--pen:#1a46c4;--penbg:#eef2ff}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#fff;color:var(--ink);font:17px/1.55 "Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",system-ui,sans-serif;word-break:keep-all;overflow-wrap:anywhere}
+header{display:flex;flex-wrap:wrap;gap:10px 32px;align-items:center;justify-content:space-between;padding:18px clamp(16px,5vw,64px);border-bottom:1px solid #dde1e6}
+header button{font-weight:700;font-size:18px;border:0;background:none;padding:8px 0}
+.steps{display:flex;gap:8px;font-size:15px;margin:0;padding:0;list-style:none}
+.steps li{padding:4px 14px;border-radius:99px;color:#5b6470}
+.steps [aria-current]{background:var(--ink);color:#fff;font-weight:600}
+main{padding:clamp(24px,4vw,48px) clamp(16px,5vw,64px) 64px;max-width:1360px;margin:0 auto;display:flex;flex-direction:column;gap:28px}
+main.mid{max-width:1000px}
+h1{margin:0;font-size:clamp(27px,3.8vw,44px);line-height:1.3;font-weight:700;letter-spacing:-.02em;outline:none}
+h2{margin:0;font-size:19px;line-height:1.4}
+p{margin:0}.sub{color:var(--sub);font-size:18px}.pre{white-space:pre-line}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;min-height:44px;border-radius:10px}
+button:disabled{opacity:.5;cursor:default}
+:is(button,select,input,textarea,a):focus-visible{outline:3px solid var(--pen);outline-offset:2px}
+.go{min-height:58px;padding:0 34px;border:0;border-radius:12px;background:var(--ink);color:#fff;font-size:19px;font-weight:600}
+.go:hover:enabled{background:#2c3440}
+.no{min-height:58px;padding:0 28px;border:1.5px solid var(--ink);border-radius:12px;background:#fff;font-size:19px;font-weight:500}
+.no:hover:enabled{background:#eef0f3}
+.link{border:0;background:none;padding:0 6px;font-weight:500;text-decoration:underline;text-underline-offset:4px}
+.row{display:flex;flex-wrap:wrap;gap:14px}.between{justify-content:space-between;align-items:center}
+.zone{background:var(--mark);border-radius:20px;padding:clamp(28px,6vw,60px) 20px;display:flex;flex-direction:column;align-items:center;gap:22px;text-align:center;font-size:20px;font-weight:500}
+.over .zone,.over .fix{outline:4px dashed var(--ink);outline-offset:-12px}
+.hl{background:var(--mark);padding:0 8px;border-radius:6px}.hl2{background:#dfe7ff;padding:0 8px;border-radius:6px}
+.box{border:1px solid var(--line);border-radius:14px;overflow:hidden;flex:1 1 300px}
+.box h2{padding:14px 18px;border-bottom:1px solid var(--line);font-size:17px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
+table{border-collapse:separate;border-spacing:0;width:100%}
+th,td{padding:12px 14px;text-align:left;vertical-align:top;border-bottom:1px solid var(--thin)}
+tbody tr:last-child>*{border-bottom:0}
+thead th{background:#f1f3f5;border-color:var(--line);white-space:nowrap}
+td{overflow-wrap:normal;min-width:4em}.short{white-space:nowrap}
+.num{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.bad{background:var(--mark);font-weight:700}.pale{background:var(--pale)}.pale2{background:#f1f4ff}.why{font-weight:600;min-width:240px}
+.new{color:var(--pen);font-weight:700;background:var(--penbg)}s{color:#5b6470;font-weight:400;margin-right:8px}
+.set th{min-width:140px}.set select,.set button{display:block;width:100%;margin-top:10px;font-size:16px;font-weight:500}
+select,input[type=text],textarea{min-height:44px;padding:0 10px;border:1px solid #98a1ad;border-radius:8px;background:#fff;font-weight:500}
+textarea{padding:10px 12px;width:100%;line-height:1.6}
+.chip{border:1.5px solid #98a1ad;background:#fff;padding:0 16px;font-size:16px}
+.chip[aria-pressed=true]{background:var(--mark);border-color:var(--ink);font-weight:600}
+.list>*{padding:14px 0;border-bottom:1px solid #dde1e6}.list{border-top:1px solid #dde1e6}
+label.check{display:flex;gap:14px;align-items:center;min-height:44px;font-size:19px;font-weight:600;cursor:pointer}
+.check input{width:24px;height:24px;accent-color:var(--ink);flex:none}
+.cols{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}.wide{flex:999 1 600px;display:flex;flex-direction:column;gap:14px}.side{flex:1 1 320px;display:flex;flex-direction:column;gap:16px}
+.card{border:1px solid var(--line);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:14px}
+.fix{background:var(--penbg);border-color:transparent}.fix .go{background:var(--pen);min-height:48px;font-size:17px}
+.note{background:var(--mark);border-radius:12px;padding:14px 20px}.note ul{margin:0;padding-left:20px}.good{background:var(--penbg)}
+.error{background:#fff;border:2px solid #b3261e;border-radius:12px;padding:14px 20px;white-space:pre-line}
+.error::before{content:"확인해 주세요  ";font-weight:700;color:#b3261e}
+.wait{position:fixed;inset:0;background:rgba(255,255,255,.86);display:grid;place-items:center;font-size:22px;font-weight:600;text-align:center;padding:20px}
+[hidden]{display:none!important}
+@media(max-width:600px){.go,.no{width:100%}.card .go,.card .no{font-size:17px}}
+</style>
+</head>
+<body>
+<header><button type="button" id="home">엑셀 취합</button><ol class="steps" id="steps" aria-label="순서"></ol></header>
+<main id="main"></main>
+<div class="wait" id="wait" role="status" hidden></div>
+<input type="file" id="file" multiple accept=".xlsx,.xls" hidden aria-hidden="true" tabindex="-1">
+<script>
+{
+const 확인값 = '{{확인값}}', 한도 = 50 * 1024 * 1024;
+const $ = (id) => document.getElementById(id);
+// 파일에 적힌 글은 언제나 글자로만 넣는다
+const h = (이름, 속성, ...아이들) => {
+  const e = document.createElement(이름);
+  for (const [k, v] of Object.entries(속성 || {})) {
+    if (v === false || v == null) continue;
+    if (k.startsWith('on')) e[k] = v; else if (k === 'value' || k === 'checked' || k === 'selected') e[k] = v; else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...아이들.flat(9).filter((x) => x != null && x !== false && x !== ''));
+  return e;
+};
+const 단추 = (글, 누르면, 모양 = 'go', 더 = {}) => h('button', { type: 'button', class: 모양, onclick: 누르면, ...더 }, 글);
+let 받는중 = null;      // 지금 화면에 파일을 놓으면 부를 함수
+let 바쁨 = false;
+
+let 가림;   // 금방 끝나는 일에는 가림막을 띄우지 않는다
+const 기다림 = (글) => { 바쁨 = !!글; clearTimeout(가림); $('wait').textContent = 글 || ''; if (!글) $('wait').hidden = true; else if ($('wait').hidden) 가림 = setTimeout(() => { $('wait').hidden = false; }, 300); $('main').inert = !!글; $('home').disabled = !!글; };
+async function 보내기(주소, 내용, 날것) {
+  let 답;
+  try {
+    답 = await fetch(주소, { method: 'POST', headers: { 'X-Token': 확인값 }, body: 날것 ? 내용 : JSON.stringify(내용 || {}) });
+  } catch { throw new Error('프로그램과 연결이 끊겼습니다. 취합하기를 다시 더블클릭한 뒤 해 주세요.'); }
+  const 값 = await 답.json().catch(() => ({}));
+  if (!답.ok) throw new Error(값.오류 || '처리하지 못했습니다. 다시 눌러 주세요.');
+  return 값;
+}
+const 오류 = (글) => {
+  document.querySelector('.error')?.remove();
+  const e = h('div', { class: 'error', role: 'alert' }, 글);
+  $('main').prepend(e); e.scrollIntoView({ block: 'nearest' });
+};
+async function 하기(글, 일) {
+  if (바쁨) return;
+  document.querySelector('.error')?.remove();
+  기다림(글);
+  try { await 일(); 기다림(); } catch (e) { 기다림(); 오류(e.message); }
+}
+function 그리기(단계, 넓이, ...것들) {
+  $('steps').replaceChildren(...['넣기', '답하기', '받기'].map((n, i) => h('li', { 'aria-current': i === 단계 && 'step' }, n)));
+  $('main').className = 넓이; $('main').replaceChildren(...것들.flat(9).filter(Boolean));
+  const 제목 = $('main').querySelector('h1');
+  if (제목) { 제목.tabIndex = -1; 제목.focus({ preventScroll: true }); document.title = 제목.textContent + ' · 엑셀 취합'; }
+  scrollTo(0, 0);
+}
+const 작은표 = (열, 줄들, 칠할열, 색) => h('div', { style: 'overflow-x:auto' }, h('table', {}, h('thead', {}, h('tr', {}, 열.map((c) => h('th', { scope: 'col', class: c === 칠할열 ? (색 === 'pale' ? 'bad' : 'pale2') : '' }, c)))),
+  h('tbody', {}, 줄들.map((줄) => h('tr', {}, 줄.map((v, i) => h('td', { class: !칠할열 || 열[i] === 칠할열 ? 색 : '' }, v || ' ')))))));
+
+// ── 파일 넣기 ──
+async function 올리기(파일들) {
+  let 대기 = '';
+  const 볼것 = [...파일들];
+  if (!볼것.length) return '';
+  const 큰것 = 볼것.find((f) => f.size > 한도);
+  if (큰것) throw new Error(`${큰것.name}은(는) 50MB보다 커서 넣을 수 없습니다.`);
+  for (const [i, f] of 볼것.entries()) {
+    기다림(`파일을 읽고 있습니다 ${i + 1} / ${볼것.length}`);
+    let 내용;
+    try { 내용 = await f.arrayBuffer(); } catch { throw new Error(`${f.name}을(를) 읽지 못했습니다. 폴더가 아니라 엑셀 파일을 놓아 주세요.`); }
+    대기 = (await 보내기(`/upload?stage=${encodeURIComponent(대기)}&name=${encodeURIComponent(f.name)}`, 내용, true)).대기;
+  }
+  기다림('파일을 살펴보고 있습니다');
+  return 대기;
+}
+const 고르기창 = () => { $('file').value = ''; $('file').click(); };
+$('file').onchange = () => 받는중 && 받는중($('file').files);
+let 깊이 = 0;
+const 파일인가 = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragenter', (e) => { if (파일인가(e)) { e.preventDefault(); 깊이++; if (받는중) document.body.classList.add('over'); } });
+addEventListener('dragover', (e) => { if (파일인가(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 받는중 && !바쁨 ? 'copy' : 'none'; } });
+addEventListener('dragleave', (e) => { if (파일인가(e) && --깊이 <= 0) { 깊이 = 0; document.body.classList.remove('over'); } });
+addEventListener('drop', (e) => { if (!파일인가(e)) return; e.preventDefault(); 깊이 = 0; document.body.classList.remove('over'); if (받는중 && !바쁨) 받는중(e.dataTransfer.files); });
+
+async function 처음() {
+  받는중 = null;
+  const { 지난 } = await 보내기('/api/home');
+  받는중 = (파일들) => 하기('파일을 읽고 있습니다', async () => { const 대기 = await 올리기(파일들); if (대기) await 다음({ 대기, 답: {} }, []); });
+  그리기(0, '', h('h1', {}, '받은 엑셀을 여기에 놓으세요'),
+    h('div', { class: 'zone' }, 그림(), h('div', {}, '여러 개를 한꺼번에 끌어다 놓아도 됩니다'), 단추('파일 고르기', 고르기창),
+      단추('예시 파일로 먼저 해 보기', () => 하기('예시 파일을 넣고 있습니다', async () => 다음({ ...(await 보내기('/api/sample')), 새양식: true, 예시: true, 답: {} }, [])), 'link')),
+    h('div', { class: 'row between sub', style: 'font-size:17px' }, h('div', {}, '원래 파일은 바꾸지 않습니다. 이 컴퓨터 안에서만 처리합니다.')),
+    지난.length > 0 && h('section', {}, h('h2', {}, '지난 취합 열기'), h('div', { class: 'row', style: 'margin-top:10px' },
+      지난.map((x) => 단추(`${x.작업}, ${날짜(x.회차)}`, () => 하기('여는 중입니다', async () => 받기((await 보내기('/api/result', { 작업: x.작업 })).결과)), 'chip')))));
+}
+const 날짜 = (회차) => { const [, 월, 일, 시, 분] = 회차.match(/^\d+-(\d+)-(\d+)_(\d\d)(\d\d)/); return `${+월}월 ${+일}일 ${시}:${분}`; };
+function 그림() {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg');
+  for (const [k, v] of Object.entries({ width: 220, height: 132, viewBox: '0 0 220 132', fill: 'none', stroke: '#161a20', 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  for (const [x, y, w, t] of [[22, 26, 76, 'rotate(-9 60 76)'], [122, 26, 76, 'rotate(9 160 76)'], [68, 10, 84, '']]) {
+    const p = document.createElementNS(NS, 'path'), b = x + w, 끝 = y + 100;
+    p.setAttribute('d', `M${x} ${y}H${b}V${끝}H${x}ZM${x} ${y + 25}H${b}M${x} ${y + 50}H${b}M${x} ${y + 75}H${b}M${x + 28} ${y + 25}V${끝}`);
+    p.setAttribute('fill', '#fff'); if (t) p.setAttribute('transform', t); svg.append(p);
+  }
+  return svg;
+}
+
+// ── 답하기 ── 일: 서버에 보낼 답 모음, 지난: '이전으로'에서 되돌아갈 화면들
+async function 다음(일, 지난) {
+  const { 예시, ...보낼것 } = 일;
+  const 답 = await 보내기('/api/next', 보낼것);
+  if (답.화면 === '받기') return 받기(답.결과, 예시);
+  if (답.화면 === '새양식') return 양식(답.제안, 일, 지난);
+  if (답.화면 === '고르기') return 취합고르기(답.후보, 일, 지난);
+  return 묻기(답.질문, 답.남음, { ...일, 작업: 답.작업 }, 지난);
+}
+const 이동 = (일, 지난) => 하기('확인하고 있습니다', () => 다음(일, 지난));
+const 뒤로 = (일, 지난) => 단추('이전으로', () => 지난.length ? 지난.at(-1)() : 일.더하기 ? 하기('여는 중입니다', async () => 받기((await 보내기('/api/result', { 작업: 일.작업 })).결과)) : 하기('처음 화면으로 갑니다', async () => { await 보내기('/api/discard', { 대기: 일.대기 }); await 처음(); }), 'link');
+
+function 취합고르기(후보, 일, 지난) {
+  받는중 = null;
+  const 여기 = [...지난, () => 취합고르기(후보, 일, 지난)];
+  그리기(1, 'mid', h('h1', {}, '어느 취합에 쓸 파일인가요?'), h('p', { class: 'sub' }, '칸 이름이 똑같이 맞는 취합이 여러 개 있습니다.'),
+    h('div', { style: 'display:grid;gap:14px;max-width:640px' }, 후보.map((n) => 단추(n, () => 이동({ ...일, 작업: n }, 여기), 'no')), 단추('모두 아니에요. 새로 만들게요', () => 이동({ ...일, 새양식: true }, 여기), 'no')),
+    h('div', {}, 뒤로(일, 지난)));
+}
+
+function 묻기(q, 남음, 일, 지난) {
+  받는중 = null;
+  const 했음 = Object.keys(일.답).length;
+  const 여기 = [...지난, () => 묻기(q, 남음, 일, 지난)];
+  const 답하기 = (값) => () => 이동({ ...일, 답: { ...일.답, [q.키]: 값 } }, 여기);
+  let 것;
+  if (q.종류 === '같은뜻') 것 = [
+    h('h1', {}, h('span', { class: 'hl' }, q.열), ' 칸은 ', h('span', { class: 'hl2' }, q.추천), ' 칸과 같은 뜻인가요?'),
+    q.파일수 > 1 && h('p', { class: 'sub' }, `파일 ${q.파일수}개에 이렇게 적혀 있습니다.`),
+    h('div', { class: 'row', style: 'align-items:flex-start;gap:24px' }, h('section', { class: 'box' }, h('h2', {}, q.파일), 작은표(q.표본.열, q.표본.줄들, q.열, 'pale')),
+      q.비교 && h('section', { class: 'box' }, h('h2', {}, q.비교.파일), 작은표(q.비교.열, q.비교.줄들, q.추천, 'pale2'))),
+    h('div', { class: 'row' }, 단추('네, 같은 뜻이에요', 답하기({ 열: q.추천 })), 단추('아니요, 달라요', 답하기('달라요'), 'no'))];
+  else if (q.종류 === '어떤칸') 것 = [
+    h('h1', {}, h('span', { class: 'hl' }, q.열), ' 칸은 어떤 칸인가요?'),
+    h('section', { class: 'box', style: 'flex:none;max-width:640px' }, h('h2', {}, q.파일), 작은표(q.표본.열, q.표본.줄들, q.열, 'pale')),
+    q.후보.length > 0 && h('section', { style: 'display:grid;gap:12px' }, h('h2', {}, '같은 뜻의 칸이 있으면 고르세요'), h('div', { class: 'row' }, q.후보.map((c) => 단추(c, 답하기({ 열: c }), 'chip')))),
+    h('section', { style: 'display:grid;gap:12px;max-width:640px' }, h('h2', {}, q.후보.length ? '없으면' : '골라 주세요'),
+      단추('새로운 칸이에요. 함께 합쳐 주세요', 답하기('새칸'), 'no'), 단추('잘 모르겠어요. 고칠 곳에 남겨 주세요', 답하기('모름'), 'no'))];
+  else if (q.종류 === '빠짐') 것 = [
+    h('h1', {}, h('span', { class: 'hl' }, q.열), ' 칸은 꼭 있어야 하나요?'),
+    h('p', { class: 'sub' }, `파일 ${q.모두}개 중 ${q.파일수}개에 이 칸이 없습니다. 예: ${q.파일}`),
+    h('div', { class: 'row' }, 단추('없어도 괜찮아요', 답하기('비움')), 단추('꼭 있어야 해요. 고칠 곳에 표시해 주세요', 답하기('꼭'), 'no'))];
+  else if (q.종류 === '시트') 것 = [
+    h('h1', {}, h('span', { class: 'hl' }, q.시트), ' 시트는 빼고 합칠까요?'),
+    h('section', { class: 'box', style: 'flex:none' }, h('h2', {}, q.파일), 작은표(q.열, q.줄들, null, 'pale')),
+    h('div', { class: 'row' }, 단추('네, 빼 주세요', 답하기('빼기')), 단추('아니요, 같이 합쳐요', 답하기('함께'), 'no'))];
+  else 것 = [
+    h('h1', {}, h('span', { class: 'hl' }, q.파일), ' 파일은 ', h('span', { class: 'hl2' }, q.옛), ' 파일을 고친 것인가요?'),
+    h('p', { class: 'sub' }, '고친 파일이면 전의 파일과 바꿉니다. 전의 파일은 지난파일 폴더에 남습니다.'),
+    h('div', { class: 'row' }, 단추('네, 고친 파일이에요', 답하기('네')), 단추('아니요, 다른 파일이에요', 답하기('아니요'), 'no'))];
+  그리기(1, 'mid', h('p', { class: 'sub' }, 했음 ? `확인할 것이 ${남음}가지 남았습니다.` : `확인할 것이 ${남음}가지 있습니다.`), 것,
+    h('div', { class: 'row between sub', style: 'font-size:17px;justify-content:flex-start' }, 뒤로(일, 지난), h('span', {}, '답은 기억해 두고 다음부터 묻지 않습니다.')));
+}
+
+// ── 검사 내용 정하기 ── 처음 보는 양식과 '검사 방법 바꾸기'가 같이 쓴다
+function 양식(p, 일, 지난, 바꾸기) {
+  받는중 = null;
+  const 열 = p.열.map((c) => ({ ...c })), 계산 = p.계산.map((c) => ({ ...c })), 겹침 = new Set(p.겹침);
+  let 이름 = p.이름, 곳들 = (p.제출처 || []).map((x) => x.filter(Boolean).join(', ')).join('\n');
+  const 숫자 = (c) => typeof c === 'number' || 열.find((x) => x.이름 === c)?.종류 === '숫자';
+  const 식글 = ([왼, 기호, 오른, 결과]) => `${왼} ${기호} ${typeof 오른 === 'number' ? 오른.toLocaleString('ko') : 오른} = ${결과}`;
+  const 여기 = () => { p = { ...p, 열, 계산, 겹침: [...겹침], 이름, 제출처: 곳읽기() }; 양식(p, 일, 지난, 바꾸기); };
+  const 곳읽기 = () => 곳들.split('\n').map((줄) => { const [곳, ...담당] = 줄.split(','); return [곳.trim(), 담당.join(',').trim()]; }).filter(([곳]) => 곳);
+  const 설정 = () => ({ 이름, 열, 계산: 계산.filter((c) => c.켬 && 숫자(c.식[0]) && 숫자(c.식[2]) && 숫자(c.식[3])).map((c) => c.식), 겹침: 열.map((c) => c.이름).filter((c) => 겹침.has(c)), ...(바꾸기 ? { 제출처: 곳읽기() } : {}) });
+  const 계산칸 = h('div');
+  const 계산그리기 = () => 계산칸.replaceChildren(...계산.map((c, i) => {
+    const 됨 = 숫자(c.식[0]) && 숫자(c.식[2]) && 숫자(c.식[3]);
+    return h('div', { class: 'row between', style: 'gap:4px 24px' }, h('label', { class: 'check' }, h('input', { type: 'checkbox', id: 'calc' + i, checked: c.켬 && 됨, disabled: !됨, onchange: (e) => { c.켬 = e.target.checked; } }), 식글(c.식) + ' 계산 확인하기'),
+      h('span', { class: 'sub', style: 'font-size:17px' }, 됨 ? c.근거 : '세 칸이 모두 숫자여야 확인할 수 있습니다'));
+  }));
+  계산그리기();
+  const 겹침근거 = h('p', { class: 'sub', style: 'font-size:17px;margin-top:8px', role: 'status' }), 처음겹침 = p.겹침.join();
+  const 겹침말 = () => { 겹침근거.textContent = p.겹침여럿 ? '중복 기준이 여러 개라 규칙.xlsx에서만 바꿀 수 있습니다.' : !겹침.size ? '고르지 않으면 중복을 확인하지 않고, 고친 파일을 받아도 바뀐 곳을 보여 주지 못합니다.' : 겹침.size > 1 ? '고른 칸이 모두 같으면 중복으로 봅니다.' : [...겹침].join() === 처음겹침 && p.겹침근거 ? p.겹침근거 : '이 칸의 값이 같으면 중복으로 봅니다.'; };
+  겹침말();
+  const 앞줄 = h('div', { class: 'scroll', hidden: true }, h('table', {}, h('tbody', {}, p.앞줄.filter((x) => x.값.length).map((x) => h('tr', {}, h('td', {}, 단추(`${x.번호}번째 줄`, () => 이동({ ...일, 제목줄: x.번호 }, 지난), 'chip')), h('td', {}, x.값.join('  |  ')))))));
+  const 보내 = () => 바꾸기
+    ? 하기('다시 합치고 있습니다', async () => 받기((await 보내기('/api/save-rules', { 작업: 일.작업, 설정: 설정() })).결과))
+    : 이동({ ...일, 설정: 설정(), 답: {} }, [...지난, 여기]);
+  그리기(1, '', h('div', {}, h('h1', {}, 바꾸기 ? `${p.이름} 검사 방법` : '처음 보는 양식입니다. 이렇게 검사할까요?'),
+      h('p', { class: 'sub', style: 'margin-top:8px' }, 바꾸기 ? '바꾸면 같은 파일을 다시 합칩니다.' : `${p.행수.toLocaleString('ko')}행을 보고 미리 골랐습니다. 다른 것만 눌러서 바꾸세요.`)),
+    p.막힘 && h('div', { class: 'note' }, p.막힘),
+    h('div', {}, h('div', { class: 'scroll' }, h('table', { class: 'set' }, h('thead', {}, h('tr', {}, 열.map((c, i) => {
+      const 꼭 = 단추('', () => { c.필수 = !c.필수; 꼭글(); }, 'chip');
+      const 꼭글 = () => { 꼭.textContent = c.필수 ? '꼭 적기' : '비워도 됨'; 꼭.setAttribute('aria-pressed', c.필수); 꼭.setAttribute('aria-label', `${c.이름}: ${꼭.textContent}`); };
+      꼭글();
+      return h('th', { scope: 'col' }, h('div', { style: 'font-size:18px' }, c.이름), h('select', { id: 'kind' + i, 'aria-label': `${c.이름}에 적는 값`, onchange: (e) => { c.종류 = e.target.value; 계산그리기(); } }, ['글자', '숫자', '날짜'].map((k) => h('option', { value: k, selected: k === c.종류 }, k))), 꼭);
+    }))), h('tbody', {}, p.보기.map((줄) => h('tr', {}, 줄.map((v) => h('td', {}, v || ' '))))))),
+      p.앞줄.length > 0 && h('div', { style: 'margin-top:8px' }, 단추('칸 이름이 이 줄이 아니에요', (e) => { 앞줄.hidden = !앞줄.hidden; e.target.setAttribute('aria-expanded', !앞줄.hidden); }, 'link', { 'aria-expanded': 'false' }), 앞줄)),
+    h('div', { class: 'list' }, 계산.length > 0 && 계산칸,
+      h('div', {}, h('h2', {}, '같은 값이 두 번 나오면 안 되는 칸'), h('div', { class: 'row', style: 'gap:8px;margin-top:10px' }, 열.filter((c) => !c.이름.includes(',')).map((c) => {
+        const b = 단추(c.이름, () => { 겹침.has(c.이름) ? 겹침.delete(c.이름) : 겹침.add(c.이름); b.setAttribute('aria-pressed', 겹침.has(c.이름)); 겹침말(); }, 'chip', { 'aria-pressed': String(겹침.has(c.이름)), disabled: p.겹침여럿 });
+        return b;
+      })), 겹침근거),
+      바꾸기 ? h('div', {}, h('label', { for: 'places' }, h('h2', {}, '파일을 내야 할 곳'), h('span', { class: 'sub', style: 'font-size:17px' }, '한 줄에 하나씩 적으면 아직 내지 않은 곳을 알려 줍니다. 파일 이름에 이 글자가 들어 있어야 합니다. 예: 총무팀, 김가상')), h('textarea', { id: 'places', rows: 5, style: 'margin-top:10px;max-width:560px;display:block', value: 곳들, oninput: (e) => { 곳들 = e.target.value; } }))
+        : h('div', {}, h('label', { class: 'row', style: 'align-items:center;font-size:19px;font-weight:600' }, '이 취합의 이름', h('input', { type: 'text', id: 'name', value: 이름, maxlength: 60, style: 'width:280px', oninput: (e) => { 이름 = e.target.value; } })))),
+    h('div', { class: 'row', style: 'align-items:center' }, 단추(바꾸기 ? '바꾸고 다시 합치기' : '이대로 합치기', 보내, 'go', { disabled: !!p.막힘 }), 바꾸기 ? 단추('바꾸지 않기', 바꾸기, 'link') : 뒤로(일, 지난)));
+}
+
+// ── 받기 ──
+const 짧음 = (글) => 글.length <= 16 ? 'short' : '';
+function 받기(r, 예시) {
+  const 더하기 = (대기, 더) => 다음({ 대기, 작업: r.작업, 더하기: true, 답: {}, ...더 }, []);
+  받는중 = (파일들) => 하기('파일을 읽고 있습니다', async () => { const 대기 = await 올리기(파일들); if (대기) await 더하기(대기); });
+  const n = (x) => x.toLocaleString('ko'), 소식 = r.소식, 좋은 = r.전체 - r.고칠;
+  const 제목 = !r.전체 ? '합칠 행을 찾지 못했습니다' : r.고칠 ? `${n(r.전체)}행 중 ${n(r.고칠)}행만 고치면 끝납니다` : `다 됐습니다. ${n(r.전체)}행을 모두 합쳤습니다`;
+  const 아래 = r.고칠 ? (좋은 ? `나머지 ${n(좋은)}행은 이미 합쳤습니다. 노란 칸을 확인해 주세요.` : '노란 칸과 이유를 확인해 주세요.') : r.못읽음 ? '읽지 못한 파일은 아래에서 확인해 주세요.' : '고칠 곳이 없습니다.';
+  const 소식글 = 소식 && [소식.해결 && `고칠 곳 ${n(소식.해결)}개가 해결됐습니다.`, 소식.새오류 && `새로 고칠 곳이 ${n(소식.새오류)}개 생겼습니다.`].filter(Boolean).join(' ');
+  const 마지막 = r.고칠 ? '고칠 곳' : r.행들.some((x) => x.바뀜.length) ? '바뀐 것' : '';
+  const 규칙열기 = () => 하기('여는 중입니다', async () => { const a = await 보내기('/api/rules', { 작업: r.작업 }); 양식(a.제안, { 작업: r.작업 }, [], () => 받기(r, 예시)); });
+  그리기(2, '', h('div', { class: 'row between', style: 'gap:20px 40px' }, h('div', { style: 'flex:1 1 420px' }, h('p', { class: 'sub' }, `${r.작업}, ${날짜(r.회차)}`), h('h1', {}, 제목), h('p', { class: 'sub', style: 'margin-top:6px' }, 아래)),
+      단추('합친 엑셀 열기', () => 하기('엑셀을 여는 중입니다', () => 보내기('/api/open', { 작업: r.작업 })))),
+    h('div', { class: 'cols' }, h('div', { class: 'wide' },
+      소식글 && h('div', { class: 'note good' }, 소식글),
+      (r.알림.length > 0 || 소식?.목록.length > 0) && h('div', { class: 'note' }, h('ul', {}, [...(소식?.목록 || []), ...r.알림].map((s) => h('li', {}, s)))),
+      r.행들.length > 0 && h('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': '합친 표' }, h('table', {}, h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, '보낸 곳'), 마지막 === '고칠 곳' && h('th', { scope: 'col' }, 마지막), r.열.map((c) => h('th', { scope: 'col', class: c.종류 === '숫자' ? 'num' : '' }, c.이름)), 마지막 === '바뀐 것' && h('th', { scope: 'col' }, 마지막))),
+        h('tbody', {}, r.행들.map((줄) => {
+          const 바뀜 = new Map(줄.바뀜);
+          return h('tr', {}, h('td', { class: 짧음(줄.곳) }, 줄.곳, h('div', { class: 'sub', style: 'font-size:15px' }, 줄.위치)), 마지막 === '고칠 곳' && h('td', { class: 'why' }, 줄.이유.join(' / ') || (바뀜.size ? '값이 바뀌었습니다' : '')),
+            줄.값.map((v, i) => h('td', { class: [r.열[i].종류 === '숫자' ? 'num' : 짧음(v), 줄.칸.includes(i) ? 'bad' : 바뀜.has(i) && 'new'].filter(Boolean).join(' ') }, 바뀜.has(i) && h('s', {}, 바뀜.get(i)), v || (줄.칸.includes(i) ? '빈칸' : 바뀜.has(i) ? '빈칸' : ' '))),
+            마지막 === '바뀐 것' && h('td', {}, 바뀜.size ? '고쳐졌습니다' : ''));
+        })))),
+      r.전체 > r.행들.length && h('p', { class: 'sub' }, `화면에는 ${n(r.행들.length)}행만 보입니다. 나머지 ${n(r.전체 - r.행들.length)}행은 엑셀에 있습니다.`),
+      r.작은알림.map((s) => h('p', { class: 'sub', style: 'font-size:16px' }, s))),
+    h('div', { class: 'side' },
+      h('section', { class: 'card fix' }, h('h2', {}, r.글.length ? '고친 파일을 받으셨나요?' : '더 받은 파일이 있나요?'), h('p', {}, '이 화면에 놓으면 바로 다시 합쳐서 보여 줍니다.'),
+        예시 && r.고칠 > 0 ? 단추('고친 예시 파일 넣어 보기', () => 하기('예시 파일을 넣고 있습니다', async () => 더하기((await 보내기('/api/sample', { 고친: true })).대기, { 예시 }))) : 단추(r.글.length ? '고친 파일 넣기' : '파일 더 넣기', 고르기창)),
+      r.글.slice(0, 20).map((g) => { const b = 단추('글 복사하기', () => 복사(g.내용, b), 'no', { style: 'min-height:48px;font-size:17px', 'aria-label': `${g.곳}에 보낼 글 복사하기` }); return h('section', { class: 'card' }, h('h2', {}, `${g.담당 ? `${g.곳} ${g.담당} 님` : g.곳}에게 보낼 글`), h('div', { class: 'pre', style: 'font-size:16px;max-height:260px;overflow:auto', tabindex: 0 }, g.내용), b); }),
+      r.글.length > 20 && h('p', { class: 'sub' }, `보낼 글이 ${r.글.length - 20}개 더 있습니다. 결과 폴더의 요청문에 모두 있습니다.`),
+      h('div', { class: 'row', style: 'gap:4px 20px' }, 단추('검사 방법 바꾸기', 규칙열기, 'link'), 단추('새로 취합하기', () => 하기('처음 화면으로 갑니다', 처음), 'link')))));
+}
+async function 복사(글, b) {
+  try { await navigator.clipboard.writeText(글); b.textContent = '복사했습니다'; setTimeout(() => { b.textContent = '글 복사하기'; }, 2500); }
+  catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = '골라 두었으니 직접 복사해 주세요'; }
+}
+$('home').onclick = () => 하기('처음 화면으로 갑니다', 처음);
+하기('여는 중입니다', 처음);
+}
+</script>
+</body>
+</html>

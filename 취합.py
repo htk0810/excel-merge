@@ -4,7 +4,7 @@
     python 취합.py 실행 작업폴더              받은파일 폴더의 엑셀을 취합한다
     python 취합.py 점검 작업폴더              시트와 열을 미리 점검한다
     python 취합.py 반영 작업폴더              점검표에서 승인한 열 이름을 규칙에 추가한다
-    python 취합.py                            작업 폴더를 번호로 골라 취합하거나 새 소재를 추가한다
+    python 취합.py                            브라우저 화면을 연다(화면.py)
 
 읽는 순서: 규칙읽기 → 파일읽기 → 검사하기 → 저장하기. 자세한 동작은 docs/spec-엑셀취합.md에 있다.
 """
@@ -12,7 +12,6 @@ import datetime as dt
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -430,7 +429,9 @@ def 시트제목(값시트, 규: 규칙):
             (문제 if c.필수 else 알림).append(f"{'필수 ' if c.필수 else ''}열이 없습니다: {c.이름}")
     제목병합 = sorted(str(m) for m in 값시트.merged_cells.ranges if m.min_row <= 제목번호 <= m.max_row)
     건너뜀 = ""
-    if 맞은수 * 2 <= len(규.열):
+    필수 = [c.이름 for c in 규.열 if c.필수]
+    # 선택 열을 많이 더한 규칙이라도 필수 열이 모두 있으면 같은 양식이다
+    if 맞은수 * 2 <= len(규.열) and not (len(필수) >= 2 and all(c in 자리 for c in 필수)):
         건너뜀 = 제목줄없음
     elif 제목병합:
         건너뜀 = f"제목 줄에 병합된 칸이 있습니다({', '.join(제목병합[:5])})"
@@ -763,6 +764,15 @@ def 점검(폴더: Path) -> Path:
     return 점검경로
 
 
+def 별칭쓰기(wb, 추가: dict):
+    """규칙 파일의 '열' 시트에 같은 뜻의 이름을 더한다. 추가: 열 이름 → [더할 이름]"""
+    for 이름칸, 별칭칸 in wb["열"].iter_rows(min_row=2, max_col=2):
+        이름 = str(이름칸.value).strip()
+        if 이름 in 추가:
+            별칭칸.value = ", ".join([*쉼표나누기(별칭칸.value), *추가[이름]])
+            별칭칸.data_type = "s"
+
+
 def 매핑반영(폴더: Path) -> int:
     규칙경로 = 폴더 / "규칙.xlsx"
     규 = 규칙읽기(규칙경로)
@@ -790,11 +800,7 @@ def 매핑반영(폴더: Path) -> int:
         raise 안내오류("승인할 열을 확인해 주세요.\n- " + "\n- ".join(잘못))
     if 추가:
         wb = load_workbook(규칙경로)
-        for 이름칸, 별칭칸 in wb["열"].iter_rows(min_row=2, max_col=2):
-            이름 = str(이름칸.value).strip()
-            if 이름 in 추가:
-                별칭칸.value = ", ".join([*쉼표나누기(별칭칸.value), *추가[이름]])
-                별칭칸.data_type = "s"
+        별칭쓰기(wb, 추가)
         엑셀교체(wb, 규칙경로)
         wb.close()
     수 = sum(map(len, 추가.values()))
@@ -931,7 +937,7 @@ def 파일비교(전, 후):
     return 결과
 
 
-def 저장하기(폴더: Path, 파일들: list, 규: 규칙):
+def 저장하기(폴더: Path, 파일들: list, 규: 규칙, 새회차=False):
     이름들 = [c.이름 for c in 규.열]
     통과, 확인, 현황, 요청 = [], [], [], {}
     for f in 파일들:
@@ -978,7 +984,7 @@ def 저장하기(폴더: Path, 파일들: list, 규: 규칙):
     기록 = 비교기록(파일들, 규) if 규.비교열 else None
     if 기록 is not None:
         시트쓰기(wb.create_sheet("재제출 비교"), ["상태", "파일", "식별값", "이전 위치", "이번 위치", "항목", "이전 값·오류", "이번 값·오류", "이유"],
-             비교표(지난결과(저장폴더), 기록))
+             비교표(None if 새회차 else 지난결과(저장폴더), 기록))
     저장폴더.mkdir(exist_ok=True)
     바탕 = 저장폴더 / f"{dt.datetime.now():%Y-%m-%d_%H%M%S}"
     with tempfile.TemporaryDirectory(dir=저장폴더, prefix=".저장-") as 임시:
@@ -1016,13 +1022,13 @@ def 입력읽기(폴더: Path):
     return 규, 경로들
 
 
-def 취합(폴더: Path):
-    """결과 폴더, 건수, 파일별 요청문, 읽은 파일들을 돌려준다."""
+def 취합(폴더: Path, 새회차=False):
+    """결과 폴더, 건수, 파일별 요청문, 읽은 파일들을 돌려준다. 새 회차면 지난 결과와 비교하지 않는다."""
     규, 경로들 = 입력읽기(폴더)
     파일들 = [파일읽기(p, 규) for p in 경로들]
     제출처찾기(파일들, 규)
     검사하기(파일들, 규)
-    결과, 수, 요청 = 저장하기(폴더, 파일들, 규)
+    결과, 수, 요청 = 저장하기(폴더, 파일들, 규, 새회차)
     return 결과, 수, 요청, 파일들
 
 
@@ -1046,83 +1052,11 @@ def 열기(경로: Path):
         subprocess.run(["open" if sys.platform == "darwin" else "xdg-open", str(경로)], check=False)
 
 
-def 끌어온경로(글: str) -> Path:
-    """창에 끌어다 놓으면 맥은 빈칸 앞에 \\를, 윈도우는 앞뒤에 따옴표를 붙인다."""
-    글 = 글.strip()
-    if not Path(글).expanduser().is_file():
-        if sys.platform == "win32":
-            글 = 글.strip('"')
-        else:
-            try:
-                글 = " ".join(shlex.split(글))
-            except ValueError:   # 짝이 안 맞는 따옴표
-                pass
-    return Path(글).expanduser()
-
-
-def 새소재(바탕: Path):
-    while True:
-        글 = input("취합할 엑셀 파일 하나를 이 창으로 끌어다 놓고 엔터를 누르세요(그냥 엔터를 누르면 끝냅니다): ")
-        if not 글.strip():
-            return print("만들지 않고 끝냅니다.")
-        양식 = 끌어온경로(글)
-        try:
-            if not 양식.is_file():
-                raise 안내오류(f"파일을 찾지 못했습니다: {양식}")
-            if 양식.suffix.lower() != ".xlsx":
-                raise 안내오류(f"{양식.name}은(는) .xlsx 파일이 아닙니다. 엑셀에서 '다른 이름으로 저장'을 눌러 .xlsx로 바꿔 주세요.")
-            제목 = 양식제목(양식)
-            break
-        except 안내오류 as e:
-            print(f"{e}\n")
-    while True:
-        이름 = unicodedata.normalize("NFC", input("소재 이름을 적어 주세요. 예: 비품신청 (그냥 엔터를 누르면 끝냅니다): ")).strip()
-        if not 이름:
-            return print("만들지 않고 끝냅니다.")
-        있는것 = {정리(p.name).casefold() for p in 바탕.iterdir()} if 바탕.is_dir() else set()
-        if 이름.startswith(".") or re.search(r'[/\\:*?"<>|\x00-\x1f]', 이름):
-            print('이름에 / \\ : * ? " < > | 는 쓸 수 없고, 점으로 시작할 수 없습니다.\n')
-        elif 정리(이름).casefold() in 있는것:
-            print(f"'{이름}'은(는) 이미 있습니다. 다른 이름을 적어 주세요.\n")
-        else:
-            break
-    폴더 = 바탕 / 이름
-    print()
-    초안저장(제목, 폴더)
-    print("""
-다음에 할 일
-  1. 열린 규칙.xlsx의 '열' 시트에서 종류(글자, 숫자, 날짜)와 필수를 고르고 저장합니다.
-  2. 열린 받은파일 폴더에 취합할 엑셀을 모두 넣습니다.
-  3. 취합하기를 다시 더블클릭하고 이 소재의 번호를 고릅니다.""")
-    열기(폴더 / "받은파일")
-    열기(폴더 / "규칙.xlsx")
-
-
-def 골라서실행():
-    여기 = Path(__file__).resolve().parent
-    폴더들 = sorted({p.parent for 꼴 in ("*/규칙.xlsx", "*/*/규칙.xlsx") for p in 여기.glob(꼴)})
-    print("취합할 작업 폴더의 번호를 입력해 주세요.")
-    print("  0. 새 소재 추가하기")
-    for i, p in enumerate(폴더들, 1):
-        print(f"  {i}. {p.relative_to(여기)}")
-    print("  사전 점검은 '점검 번호', 승인한 열 반영은 '반영 번호'를 입력하세요.")
-    답 = " ".join(input("번호 또는 명령: ").split())
-    if 답 == "0":
-        return 새소재(여기 / "내작업")
-    명령, _, 번호 = 답.rpartition(" ")
-    if 명령 not in ("", "점검", "반영") or not (번호.isdecimal() and 1 <= int(번호) <= len(폴더들)):
-        raise 안내오류("목록에 있는 번호가 아닙니다.")
-    폴더 = 폴더들[int(번호) - 1]
-    if 명령 == "반영":
-        매핑반영(폴더)
-    else:
-        열기(점검(폴더) if 명령 == "점검" else 실행(폴더))
-
-
 def main(인자: list) -> int:
     try:
         if not 인자:
-            골라서실행()
+            import 화면   # 화면이 이 파일을 불러 쓰므로 필요할 때만 연다
+            return 화면.켜기()
         elif 인자[0] == "실행" and len(인자) == 2:
             실행(Path(인자[1]))
         elif 인자[0] == "점검" and len(인자) == 2:
