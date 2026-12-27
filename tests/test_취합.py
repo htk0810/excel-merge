@@ -1,5 +1,7 @@
 import datetime as dt
 import hashlib
+import shutil
+import subprocess
 import sys
 import unicodedata
 from pathlib import Path
@@ -483,3 +485,219 @@ def test_값이_있거나_다른_말이면_내역_없음으로_빼지_않는다(
     파일쓰기(폴더, "가팀.xlsx", [줄])
     _, 통과, 확인, 현황 = 돌리기(폴더)
     assert not 통과 and len(확인) == 1 and 현황["가팀.xlsx"]["뺀 행"] == 0
+
+
+def 선택규칙쓰기(폴더, 시트, 제목, 줄들):
+    경로 = 폴더 / "규칙.xlsx"
+    wb = load_workbook(경로)
+    ws = wb.create_sheet(시트)
+    ws.append(제목)
+    for 줄 in 줄들:
+        ws.append(줄)
+    wb.save(경로)
+    wb.close()
+
+
+def test_사전점검과_취합에_같은_시트_선택_규칙을_쓴다(폴더):
+    선택규칙쓰기(폴더, "시트 선택", ["동작", "이름"], [
+        ["포함", "자료*"], ["제외", "자료 예시"],
+    ])
+    시트들쓰기(폴더, "가팀.xlsx", {
+        "자료 가": [제목, 좋은행], "자료 예시": [제목, 좋은행], "전체": [제목, 좋은행],
+        "자료 다른 양식": [["납품번호", "물품"], ["A", "상자"]],
+    })
+    시트들쓰기(폴더, "나팀.xlsx", {"전체": [제목, 둘째행]})
+    점검표 = load_workbook(m.점검(폴더))
+    assert [(줄[1], 줄[3]) for 줄 in list(점검표["시트 점검"].values)[1:]] == [
+        ("자료 가", "취합 가능"), ("자료 예시", "제외"), ("전체", "제외"),
+        ("자료 다른 양식", "읽지 못함"), ("전체", "제외"),
+    ]
+    결과, 통과, 확인, 현황 = 돌리기(폴더)
+    assert [r["시트"] for r in 통과] == ["자료 가"]
+    assert not 확인
+    assert 현황["가팀.xlsx"]["상태"] == "확인 필요"
+    assert "자료 예시" in 현황["가팀.xlsx"]["이유"]
+    assert 현황["나팀.xlsx"]["상태"] == "제외"
+    assert not (결과 / "요청문" / "나팀.txt").exists()
+
+
+def test_점검표에서_승인한_이름만_반영하고_충돌하면_저장하지_않는다(폴더):
+    파일쓰기(폴더, "가팀.xlsx", [좋은행], 제목줄=["성함", *제목[1:]])
+    (폴더 / "받은파일" / "예전.xls").touch()
+    규칙경로 = 폴더 / "규칙.xlsx"
+    원래 = 규칙경로.read_bytes()
+    점검경로 = m.점검(폴더)
+    wb = load_workbook(점검경로)
+    assert list(wb["열 매핑"].values)[1][:3] == ("성함", "이름", None)
+    assert list(wb["시트 점검"].values)[1][3] == "확인 필요"
+    assert "필수 열이 없습니다: 이름" in list(wb["시트 점검"].values)[1][4]
+    assert list(wb["시트 점검"].values)[2][3] == "읽지 못함"
+    assert set((폴더 / "결과").iterdir()) == {점검경로}
+    assert m.매핑반영(폴더) == 0 and 규칙경로.read_bytes() == 원래
+
+    wb["열 매핑"]["C2"] = "이름"
+    wb["열 매핑"].append(["성함", None, "수량", "가팀.xlsx", "Sheet"])
+    wb.save(점검경로)
+    with pytest.raises(m.안내오류, match="이미"):
+        m.매핑반영(폴더)
+    assert 규칙경로.read_bytes() == 원래
+
+    wb["열 매핑"].delete_rows(3)
+    wb.save(점검경로)
+    assert m.매핑반영(폴더) == 1
+    assert m.매핑반영(폴더) == 0
+    assert len(돌리기(폴더)[1]) == 1
+
+
+def 재제출표(폴더):
+    결과 = m.실행(폴더)
+    wb = load_workbook(결과 / "취합결과.xlsx")
+    with비교 = list(wb["재제출 비교"].values)
+    return [dict(zip(with비교[0], 줄)) for 줄 in with비교[1:]]
+
+
+def test_재제출_비교는_행을_옮겨도_해결_남은_새_오류와_값_변경을_찾는다(폴더):
+    선택규칙쓰기(폴더, "재제출 비교", ["열"], [["이름"], ["날짜"]])
+    시트들쓰기(폴더, "가팀.xlsx", {"원래": [
+        제목, ["수정할 사람", "2개", 1000, 2000, 좋은행[4], "이전"],
+        ["남길 사람", 2, 1000, 2500, 좋은행[4]], ["삭제할 사람", *좋은행[1:]],
+    ]})
+    assert 재제출표(폴더)[0]["상태"] == "비교 기준 저장"
+    m.점검(폴더)
+    시트들쓰기(폴더, "가팀.xlsx", {"새 시트": [
+        제목, ["남길 사람", 2, 1000, 2600, 좋은행[4]],
+        ["수정할 사람", 2, 1500, 3000, 좋은행[4], "이번"],
+        ["추가할 사람", *좋은행[1:]], ["남길 사람", *둘째행[1:]],
+    ]})
+    표 = 재제출표(폴더)
+    상태 = {줄["상태"] for 줄 in 표}
+    assert {"해결된 오류", "남은 오류", "값 변경", "추가 행", "삭제 행"} <= 상태
+    해결 = next(줄 for 줄 in 표 if 줄["상태"] == "해결된 오류")
+    assert (해결["이전 위치"], 해결["이번 위치"]) == ("원래 2행", "새 시트 3행")
+    assert any(줄["항목"] == "단가" and 줄["이번 값·오류"] == 1500 for 줄 in 표)
+
+    파일쓰기(폴더, "가팀.xlsx", [["수정할 사람", 2, None, 3000, 좋은행[4], "이번"]])
+    assert any(줄["상태"] == "새 오류" and 줄["항목"] == "빈칸" for 줄 in 재제출표(폴더))
+
+
+def test_재제출_비교는_식별_불가나_읽지_못한_시트를_삭제로_처리하지_않는다(폴더):
+    선택규칙쓰기(폴더, "재제출 비교", ["열"], [["이름"]])
+    시트들쓰기(폴더, "가팀.xlsx", {"자료": [제목, 좋은행, 둘째행], "별도": [제목, ["별도", *좋은행[1:]]]})
+    재제출표(폴더)
+    시트들쓰기(폴더, "가팀.xlsx", {"자료": [제목, 좋은행, 좋은행, [None, *둘째행[1:]]],
+                             "별도": [["이름", "모르는 열"], ["별도", 5]]})
+    표 = 재제출표(폴더)
+    assert "삭제 행" not in {줄["상태"] for 줄 in 표}
+    assert any("같은 식별값" in (줄["이유"] or "") for 줄 in 표)
+    assert any("값이 비었거나" in (줄["이유"] or "") for 줄 in 표)
+    assert any("일부 시트" in (줄["이유"] or "") for 줄 in 표)
+
+
+def test_재제출_비교는_규칙이_달라지면_새_기준을_저장한다(폴더):
+    선택규칙쓰기(폴더, "재제출 비교", ["열"], [["이름"]])
+    파일쓰기(폴더, "가팀.xlsx", [좋은행])
+    재제출표(폴더)
+    경로 = 폴더 / "규칙.xlsx"
+    wb = load_workbook(경로)
+    wb["재제출 비교"].append(["날짜"])
+    wb.save(경로)
+    assert [줄["상태"] for 줄 in 재제출표(폴더)] == ["비교 기준 저장"]
+    assert [줄["상태"] for 줄 in 재제출표(폴더)] == ["비교 기준", "변경 없음"]
+
+
+def test_더블클릭_메뉴에서_점검표를_열고_승인한_이름을_반영한다(폴더, 창, monkeypatch):
+    monkeypatch.setattr(m, "__file__", str(폴더.parent / "취합.py"))
+    파일쓰기(폴더, "가팀.xlsx", [좋은행], 제목줄=["성함", *제목[1:]])
+    연것 = 창("점검  1", "반영 1", "1")
+    assert m.main([]) == 0
+    경로 = 폴더 / "결과" / "점검결과.xlsx"
+    wb = load_workbook(경로)
+    wb["열 매핑"]["C2"] = "이름"
+    wb.save(경로)
+    wb.close()
+    assert m.main([]) == 0
+    assert m.main([]) == 0
+    assert 연것[0] == 경로.name and len(연것) == 2
+    결과 = load_workbook(폴더 / "결과" / 연것[1] / "취합결과.xlsx")
+    assert 결과["취합"]["A2"].value == 좋은행[0]
+
+
+def test_시트_이름은_띄어쓰기가_달라도_맞추고_맞는_시트가_없으면_알린다(폴더, capsys):
+    선택규칙쓰기(폴더, "시트 선택", ["동작", "이름"], [["제외", "작성예시"], ["제외", "견본"]])
+    시트들쓰기(폴더, "가팀.xlsx", {"자료": [제목, 좋은행], "작성 예시": [제목, 둘째행]})
+    assert [r["시트"] for r in 돌리기(폴더)[1]] == ["자료"]
+    m.실행(폴더)
+    화면 = capsys.readouterr().out
+    assert "3행의 '견본'에 맞는 시트가 받은 파일에 없습니다" in 화면 and "'작성예시'" not in 화면
+    줄들 = list(load_workbook(m.점검(폴더))["시트 점검"].values)
+    assert 줄들[-1][:4] == ("규칙.xlsx", "시트 선택", None, "확인 필요") and "견본" in 줄들[-1][4]
+    assert "견본" in capsys.readouterr().out
+
+
+def test_다시_점검해도_적어_둔_승인이_남고_못_옮긴_승인은_알린다(폴더, capsys):
+    파일쓰기(폴더, "가팀.xlsx", [좋은행], 제목줄=["성함", *제목[1:]])
+    파일쓰기(폴더, "나팀.xlsx", [둘째행], 제목줄=[제목[0], "수량(개)", *제목[2:]])
+    경로 = m.점검(폴더)
+    wb = load_workbook(경로)
+    wb["열 매핑"]["C2"], wb["열 매핑"]["C3"] = "이름", "수량"
+    wb.save(경로)
+    m.점검(폴더)
+    assert [줄[2] for 줄 in list(load_workbook(경로)["열 매핑"].values)[1:]] == ["이름", "수량"]
+    assert "옮기지 않았습니다" not in capsys.readouterr().out
+    (폴더 / "받은파일" / "나팀.xlsx").unlink()
+    m.점검(폴더)
+    assert [줄[2] for 줄 in list(load_workbook(경로)["열 매핑"].values)[1:]] == ["이름"]
+    assert "승인 1개" in capsys.readouterr().out
+    m.매핑반영(폴더)
+    m.점검(폴더)   # 이미 반영한 승인은 빠져도 알리지 않는다
+    assert "옮기지 않았습니다" not in capsys.readouterr().out
+
+
+def test_전의_점검표를_열_수_없으면_덮어쓰지_않는다(폴더):
+    파일쓰기(폴더, "가팀.xlsx", [좋은행])
+    경로 = m.점검(폴더)
+    경로.write_bytes(b"broken")
+    with pytest.raises(m.안내오류, match="점검을 멈췄습니다"):
+        m.점검(폴더)
+    assert 경로.read_bytes() == b"broken"
+
+
+def test_재제출에서_통째로_사라지거나_생긴_열을_한_줄로_알린다(폴더):
+    선택규칙쓰기(폴더, "재제출 비교", ["열"], [["이름"]])
+    있음 = [[*좋은행[:5], "메모"], [*둘째행[:5], None]]
+    파일쓰기(폴더, "가팀.xlsx", 있음)
+    재제출표(폴더)
+    파일쓰기(폴더, "가팀.xlsx", [줄[:5] for 줄 in 있음], 제목줄=제목[:5])
+    표 = 재제출표(폴더)
+    assert [줄["상태"] for 줄 in 표] == ["비교 기준", "열 사라짐"]
+    assert (표[1]["항목"], 표[1]["이전 값·오류"]) == ("비고", "값이 적힌 행 1개")
+    파일쓰기(폴더, "가팀.xlsx", 있음)
+    표 = 재제출표(폴더)
+    assert [줄["상태"] for 줄 in 표] == ["비교 기준", "열 추가"] and 표[1]["이번 값·오류"] == "값이 적힌 행 1개"
+
+
+def test_같은_뜻의_이름을_더하기만_하면_이어서_비교한다(폴더):
+    선택규칙쓰기(폴더, "재제출 비교", ["열"], [["이름"]])
+    파일쓰기(폴더, "가팀.xlsx", [좋은행], 제목줄=[제목[0], "수량(개)", *제목[2:]])
+    재제출표(폴더)
+    경로 = m.점검(폴더)
+    wb = load_workbook(경로)
+    wb["열 매핑"]["C2"] = "수량"
+    wb.save(경로)
+    m.매핑반영(폴더)
+    표 = 재제출표(폴더)
+    assert 표[0]["상태"] == "비교 기준" and "더한 이름: 수량(개) → 수량" in 표[0]["이유"]
+    assert "해결된 오류" in {줄["상태"] for 줄 in 표}
+    wb = load_workbook(폴더 / "규칙.xlsx")
+    next(줄[1] for 줄 in wb["열"].iter_rows(min_row=2) if 줄[0].value == "수량").value = None   # 이름을 빼면 새 기준
+    wb.save(폴더 / "규칙.xlsx")
+    assert [줄["상태"] for 줄 in 재제출표(폴더)] == ["비교 기준 저장"]
+
+
+def test_채점은_점검표를_회차로_보지_않는다(tmp_path):
+    뿌리 = Path(m.__file__).parent
+    방 = shutil.copytree(뿌리 / "예시" / "비품", tmp_path / "비품", ignore=shutil.ignore_patterns("결과"))
+    m.실행(방)
+    m.점검(방)
+    답 = subprocess.run([sys.executable, 뿌리 / "시험자료" / "채점.py", 방], capture_output=True, text=True)
+    assert 답.returncode == 0, 답.stderr

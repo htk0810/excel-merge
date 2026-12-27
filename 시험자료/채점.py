@@ -8,7 +8,7 @@ from pathlib import Path
 from openpyxl import load_workbook
 
 폴더 = Path(sys.argv[1])
-결과 = sorted((폴더 / "결과").iterdir())[-1]
+결과 = sorted((폴더 / "결과").glob("????-??-??_*/취합결과.xlsx"))[-1].parent   # 점검결과.xlsx는 회차가 아니다
 wb = load_workbook(결과 / "취합결과.xlsx")
 with open(폴더 / "정답표.csv", encoding="utf-8-sig") as f:
     줄들 = list(csv.DictReader(f))

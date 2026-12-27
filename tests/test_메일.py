@@ -229,3 +229,14 @@ def test_내역_없음만_있는_파일은_요청_없이_끝난다(서버, tmp_p
     일, = 끝까지(서버)["tasks"]
     assert (일["status"], 일["rows"], 일["to_check"], 일["ratio"]) == ("ok", 0, 0, 0)
     assert [m["To"] for m in 서버.함.초안들] == ["manager@example.test"]
+
+
+def test_맞는_시트가_없는_선택_규칙을_요약에_적는다(서버, tmp_path):
+    경로 = tmp_path / "비품" / "규칙.xlsx"
+    wb = load_workbook(경로)
+    wb.create_sheet("시트 선택").append(["동작", "이름"])
+    wb["시트 선택"].append(["제외", "작성예시"])
+    wb.save(경로)
+    서버.받기(메일("가팀.xlsx", 엑셀(tmp_path, [좋은행])))
+    끝까지(서버)
+    assert "'작성예시'에 맞는 시트가 받은 파일에 없습니다" in 서버.함.초안들[-1].get_body(("plain",)).get_content()
