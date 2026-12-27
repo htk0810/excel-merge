@@ -235,13 +235,13 @@ def 겹친행(행들: list, 칸들) -> list:
 
 
 def 중복기준찾기(행들: list, 열들: list) -> list:
-    """[(칸들, 겹친 행 묶음)]. 나머지 칸이 다른 행까지 4% 넘게 겹치는 묶음은 행을 구분하지 못하는 것으로 본다."""
+    """[(칸들, 겹친 행 묶음)]. 나머지 칸이 다른 행까지 많이 겹치는 묶음은 행을 구분하지 못하는 것으로 본다."""
     가짓수 = {c.이름: len({줄[c.이름] for 줄 in 행들 if 줄.get(c.이름)}) for c in 열들}
     볼것 = [c for c in 열들 if 가짓수[c.이름] > 1 and 정리(c.이름).casefold() not in 순번말 and "," not in c.이름
            and sum(bool(줄.get(c.이름)) for 줄 in 행들) >= len(행들) * 0.9]
     볼것 = sorted(sorted(볼것, key=lambda c: -가짓수[c.이름])[:12], key=열들.index)   # 칸이 많아도 금방 끝나게 한다
     찾음 = []
-    for 숫자도 in (False, True):
+    for 숫자도, 한도 in ((False, 0.04), (False, 0.08), (True, 0.04)):   # 숫자는 행을 가리키는 값이 아니어서 마지막에 본다
         for 수 in (1, 2, 3):
             for 칸들 in combinations([c.이름 for c in 볼것 if 숫자도 or c.종류 != "숫자"], 수):
                 if any(set(것) <= set(칸들) for 것, _ in 찾음):
@@ -251,7 +251,7 @@ def 중복기준찾기(행들: list, 열들: list) -> list:
                     for i in 뒤:
                         견줄것 = [c for c in 나머지 if 행들[첫].get(c) and 행들[i].get(c)]
                         다른행 += 2 * (sum(행들[첫][c] == 행들[i][c] for c in 견줄것) < len(견줄것) * 0.75)
-                if 다른행 <= len(행들) * 0.04:
+                if 다른행 <= len(행들) * 한도:
                     찾음.append((칸들, 묶음들))
         if 찾음:
             break
@@ -596,6 +596,11 @@ class 화면서버:
         def 읽기():
             return [(이름, ws, 제목) for 이름, ws in 시트들 if m.시트선택(ws.title, 규) and (제목 := m.시트제목(ws, 규)) and not 제목.건너뜀]
 
+        def 못읽은():
+            """이름이 맞는 칸이 적어 읽지 못한 시트. 짝을 지으면 읽힐 수도 있다."""
+            return [(이름, ws, 제목) for 이름, ws in 시트들 if m.시트선택(ws.title, 규) and not 예시시트(ws.title)
+                    and ((t := m.시트제목(ws, 규)) is None or t.건너뜀 == m.제목줄없음) and (제목 := 제목추측(ws, 규))]
+
         for 이름, ws, 제목 in 읽기():
             글자 = m.시트글자(ws.title)
             키 = f"시트:{글자}"
@@ -611,7 +616,7 @@ class 화면서버:
         규.시트제외 += [m.시트글자(v) for v in 제외]
 
         if not 질문:
-            읽힘, 목록 = self.칸이름맞추기(읽기, 규, 답, 별칭, 새열)
+            읽힘, 목록 = self.칸이름맞추기(읽기, 못읽은, 규, 답, 별칭, 새열)
             if 목록:
                 열값 = {c.이름: 표본값(읽힘, c.이름) for c in 규.열}
                 질문.append({"종류": "칸이름", "목록": 목록, "열값": 열값, "새칸": 새열})
@@ -631,53 +636,70 @@ class 화면서버:
         return (질문[0] if 질문 else None), len(질문), {"이름바꿈": 이름바꿈, "별칭": 별칭, "새열": 새열, "제외": 제외, "선택": 선택, "겹침": 겹침, "함께": 함께}
 
     @staticmethod
-    def 칸이름맞추기(읽기, 규: m.규칙, 답: dict, 별칭, 새열):
+    def 칸이름맞추기(읽기, 못읽은, 규: m.규칙, 답: dict, 별칭, 새열):
         """(읽힌 시트들, 물어볼 이름들). 답은 규에 적용한다. 답이 없으면 짝을 임시로 넣어 가며 찾는다.
         짝을 넣어야 읽히는 시트가 있고, 짝이 정해질수록 남은 이름의 짝도 좁혀지기 때문이다."""
-        목록, 값모음 = {}, {}
-        while True:
-            읽힘, 모름 = 읽기(), {}
-            for 이름, ws, 제목 in 읽힘:
+        def 모르는것(시트들):
+            모름 = {}
+            for 이름, ws, 제목 in 시트들:
                 for 자리, 열 in 제목.모르는열.items():
                     if 정리(열) not in 규.별칭:
                         모름.setdefault(정리(열), (열, []))[1].append((이름, ws, 제목, 자리))
-            적용 = False
-            for 글자, (열, 곳들) in 모름.items():
+            return 모름
+
+        def 답적용():
+            for 글자, (열, 곳들) in 모르는것([*읽기(), *못읽은()]).items():
                 고름, 적을이름 = 답.get(f"열:{글자}"), " ".join(unicodedata.normalize("NFC", 열).split())
                 if 고름 == "새칸":
                     새열.append(적을이름)
                     규.열.append(m.열규칙(적을이름, "글자", False))
                     규.별칭[글자] = 적을이름
-                elif isinstance(고름, dict) and any(c.이름 == 고름.get("열") for c in 규.열) and "," not in 열:
-                    for 이름, ws, 제목, _ in 곳들:
+                    return True
+                if isinstance(고름, dict) and any(c.이름 == 고름.get("열") for c in 규.열) and "," not in 열:
+                    for 이름, ws, 제목, _ in 곳들:   # 한 파일의 두 이름이 같은 칸을 고르지 않았는지 하나씩 본다
                         if (j := 제목.자리.get(고름["열"])) is not None:
                             다른 = " ".join(str(ws.cell(제목.번호, j + 1).value).split())
                             raise 안내오류(f"{이름}에는 ‘{다른}’ 칸과 ‘{적을이름}’ 칸이 따로 있어 둘 다 ‘{고름['열']}’ 칸으로 볼 수 없습니다. 하나는 다른 칸이나 새로운 칸으로 골라 주세요.")
                     별칭[고름["열"]].append(적을이름)
                     규.별칭[글자] = 고름["열"]
-                else:
-                    continue
-                적용 = True
-                break   # 한 파일의 두 이름이 같은 칸을 고르지 않았는지 하나씩 본다
-            if 적용:
-                continue
+                    return True
+            return False
 
-            남은것 = {글자: x for 글자, x in 모름.items() if 답.get(f"열:{글자}") != "모름"}
+        def 짝하나(시트들):
+            """짝을 하나 찾아 임시로 넣는다."""
+            남은것 = {글자: x for 글자, x in 모르는것(시트들()).items() if 답.get(f"열:{글자}") != "모름"}
             for 약한근거 in (False, True):
                 for 글자, (열, 곳들) in 남은것.items():
-                    if "," not in 열 and (추천 := 추천하기(열, 곳들, 규, 읽힘, 값모음, 약한근거)):
+                    if "," not in 열 and (추천 := 추천하기(열, 곳들, 규, 읽기(), 값모음, 약한근거)):
                         목록[글자] = 칸묻기(글자, 열, 곳들, 추천, 약한근거)
                         규.별칭[글자] = 추천
                         값모음.clear()   # 새로 짝지은 파일의 값도 견주는 데 쓴다
-                        적용 = True
-                        break
-                if 적용:
-                    break
-            if 적용:
-                continue
-            for 글자, (열, 곳들) in 남은것.items():
+                        return True
+            return False
+
+        목록, 값모음 = {}, {}
+        while 답적용():
+            pass
+        본것 = set()
+        while True:
+            while 짝하나(읽기):
+                pass
+            # 이름이 절반 넘게 다른 시트는 따로 짝지어 보고, 그렇게 해서 읽히는 것만 받아들인다
+            볼것 = next(((이름, ws) for 이름, ws, _ in 못읽은() if (이름, ws.title) not in 본것), None)
+            if not 볼것:
+                break
+            이름, ws = 볼것
+            본것.add((이름, ws.title))
+            옛별칭, 옛목록 = dict(규.별칭), dict(목록)
+            while 짝하나(lambda: [x for x in 못읽은() if x[1] is ws]):
+                pass
+            if not any(x[1] is ws for x in 읽기()):
+                규.별칭, 목록 = 옛별칭, 옛목록
+                값모음.clear()
+        읽힘 = 읽기()
+        for 글자, (열, 곳들) in 모르는것(읽힘).items():
+            if 답.get(f"열:{글자}") != "모름":
                 목록[글자] = 칸묻기(글자, 열, 곳들, None, True)
-            break
         for 글자, x in 목록.items():   # 짝을 임시로 넣은 이름은 다른 칸으로 바꿀 수 있게, 원래 이름이 있는 칸만 뺀다
             있음 = {열 for _, ws, 제목 in 읽힘 if 글자 in (줄 := [정리(칸.value) for 칸 in ws[제목.번호]])
                   for 글 in 줄 if 글 not in 목록 and (열 := 규.별칭.get(글))}
@@ -815,6 +837,19 @@ def 표본(ws, 제목, 자리들: dict, 수=2) -> list:
         if len(답) == 수:
             break
     return 답
+
+
+def 제목추측(ws, 규: m.규칙):
+    """아는 칸 이름이 적은 시트의 제목 줄. 칸 수가 규칙의 절반이 안 되면 다른 표로 본다."""
+    if not (찾음 := 제목줄찾기(ws)) or len(찾음[1]) * 2 <= len(규.열):
+        return None
+    자리, 모름 = {}, {}
+    for j, v in enumerate(next(ws.iter_rows(min_row=찾음[0], max_row=찾음[0], values_only=True))):
+        if (이름 := 규.별칭.get(정리(v))) and 이름 not in 자리:
+            자리[이름] = j
+        elif not 빈값(v):
+            모름[j] = str(v).strip()
+    return m.제목분석(찾음[0], 자리, 모름, [], [])
 
 
 def 추천하기(열, 곳들: list, 규: m.규칙, 읽힘, 값모음: dict, 약한근거: bool):
